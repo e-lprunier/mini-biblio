@@ -1,0 +1,213 @@
+import "server-only";
+import type { BookCandidate } from "./types";
+import { cleanIsbn, normalize } from "./normalize";
+
+/* Recherche de métadonnées côté serveur, en combinant trois sources :
+   - Google Books : la plus complète (résumés, couvertures, nouveautés), mais exige une clé d'API ;
+   - BnF (catalogue SRU) : la référence pour les livres publiés en France, gratuite et sans clé ;
+   - Open Library : complément (couvertures, livres étrangers). */
+
+const UA = { "User-Agent": "mini-biblio (+https://github.com/e-lprunier/mini-biblio)" };
+
+async function get(url: string, timeout = 6000): Promise<Response | null> {
+  try {
+    const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(timeout), next: { revalidate: 86400 } });
+    return r.ok ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+const empty = (): BookCandidate => ({
+  isbn: null, title: "", author: "", categories: [], summary: null,
+  coverUrl: null, publisher: null, publishedYear: null, pageCount: null,
+});
+
+/* ───────── Google Books ───────── */
+
+interface GBVolume {
+  volumeInfo?: {
+    title?: string; subtitle?: string; authors?: string[]; publisher?: string;
+    publishedDate?: string; description?: string; categories?: string[]; pageCount?: number;
+    industryIdentifiers?: { type: string; identifier: string }[];
+    imageLinks?: { thumbnail?: string; smallThumbnail?: string };
+  };
+}
+
+const stripHtml = (s?: string) => (s ? s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : null);
+
+function fromGoogle(item: GBVolume): BookCandidate | null {
+  const v = item.volumeInfo;
+  if (!v?.title) return null;
+  const ids = v.industryIdentifiers ?? [];
+  const year = v.publishedDate ? parseInt(v.publishedDate.slice(0, 4), 10) : NaN;
+  const cover = v.imageLinks?.thumbnail ?? v.imageLinks?.smallThumbnail;
+  return {
+    isbn: cleanIsbn(ids.find((i) => i.type === "ISBN_13")?.identifier) ?? cleanIsbn(ids.find((i) => i.type === "ISBN_10")?.identifier),
+    title: v.subtitle && v.subtitle.length < 60 ? `${v.title} — ${v.subtitle}` : v.title,
+    author: (v.authors ?? []).join(", "),
+    categories: v.categories ?? [],
+    summary: stripHtml(v.description),
+    coverUrl: cover ? cover.replace(/^http:/, "https:").replace("&edge=curl", "") : null,
+    publisher: v.publisher ?? null,
+    publishedYear: Number.isFinite(year) ? year : null,
+    pageCount: v.pageCount ?? null,
+  };
+}
+
+async function google(q: string, max: number): Promise<BookCandidate[]> {
+  const key = process.env.GOOGLE_BOOKS_API_KEY;
+  if (!key) return [];
+  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books&key=${key}`);
+  const data = (await r?.json().catch(() => null)) as { items?: GBVolume[] } | null;
+  return (data?.items ?? []).map(fromGoogle).filter((b): b is BookCandidate => !!b);
+}
+
+/* ───────── BnF (SRU, Dublin Core) ───────── */
+
+const decode = (s: string) =>
+  s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").trim();
+
+const field = (rec: string, tag: string) => {
+  const m = rec.match(new RegExp(`<dc:${tag}[^>]*>([^<]*)</dc:${tag}>`));
+  return m ? decode(m[1]) : null;
+};
+const fields = (rec: string, tag: string) =>
+  [...rec.matchAll(new RegExp(`<dc:${tag}[^>]*>([^<]*)</dc:${tag}>`, "g"))].map((m) => decode(m[1]));
+
+/** « Da Empoli, Giuliano (1973-....). Auteur du texte » → « Giuliano Da Empoli » */
+function bnfAuthor(c: string) {
+  const name = c.replace(/\s*\(.*$/, "").replace(/\.\s*(Auteur|Traducteur|Illustrateur|Préfacier|Éditeur).*$/i, "").trim();
+  const [last, first] = name.split(/,\s*/);
+  return first ? `${first} ${last}` : last;
+}
+
+function fromBnf(rec: string): BookCandidate | null {
+  const rawTitle = field(rec, "title");
+  if (!rawTitle) return null;
+  const title = rawTitle.split(" / ")[0].replace(/\s*\[[^\]]*\]\s*/g, " ").replace(/\s+:\s+/, " : ").trim();
+  const creators = fields(rec, "creator").filter((c) => /Auteur/i.test(c));
+  const isbn = fields(rec, "identifier").map((i) => (i.startsWith("ISBN") ? cleanIsbn(i) : null)).find(Boolean) ?? null;
+  const pages = field(rec, "format")?.match(/\((\d+)\s*p\./)?.[1];
+  const year = field(rec, "date")?.match(/\d{4}/)?.[0];
+  const subjects = [...new Set(fields(rec, "subject").map((s) => s.split(" -- ")[0].split(". ")[0].trim()))].slice(0, 5);
+  return {
+    isbn,
+    title,
+    author: (creators.length ? creators : fields(rec, "creator")).slice(0, 2).map(bnfAuthor).join(", "),
+    categories: subjects,
+    summary: null,
+    coverUrl: isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null,
+    publisher: field(rec, "publisher")?.replace(/\s*\(.*\)\s*$/, "") ?? null,
+    publishedYear: year ? Number(year) : null,
+    pageCount: pages ? Number(pages) : null,
+  };
+}
+
+async function bnf(cql: string, max: number): Promise<BookCandidate[]> {
+  const url = `https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=dublincore&maximumRecords=${max}&query=${encodeURIComponent(cql)}`;
+  const r = await get(url, 8000);
+  const xml = (await r?.text().catch(() => "")) ?? "";
+  return xml.split("<srw:record>").slice(1).map(fromBnf).filter((b): b is BookCandidate => !!b);
+}
+
+/* ───────── Open Library ───────── */
+
+interface OLDoc {
+  title?: string; author_name?: string[]; isbn?: string[]; cover_i?: number; subject?: string[];
+  first_publish_year?: number; number_of_pages_median?: number; publisher?: string[];
+}
+
+function fromOL(d: OLDoc, preferIsbn?: string): BookCandidate | null {
+  if (!d.title) return null;
+  const isbn = preferIsbn ?? cleanIsbn(d.isbn?.find((i) => i.length === 13) ?? d.isbn?.[0]);
+  return {
+    isbn,
+    title: d.title,
+    author: (d.author_name ?? []).slice(0, 2).join(", "),
+    categories: (d.subject ?? []).slice(0, 5),
+    summary: null,
+    coverUrl: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null,
+    publisher: d.publisher?.[0] ?? null,
+    publishedYear: d.first_publish_year ?? null,
+    pageCount: d.number_of_pages_median ?? null,
+  };
+}
+
+const OL_FIELDS = "title,author_name,isbn,cover_i,subject,first_publish_year,number_of_pages_median,publisher";
+
+async function openLibrary(params: string, max: number, preferIsbn?: string): Promise<BookCandidate[]> {
+  const r = await get(`https://openlibrary.org/search.json?${params}&limit=${max}&fields=${OL_FIELDS}`);
+  const data = (await r?.json().catch(() => null)) as { docs?: OLDoc[] } | null;
+  return (data?.docs ?? []).map((d) => fromOL(d, preferIsbn)).filter((b): b is BookCandidate => !!b);
+}
+
+/* ───────── Fusion ───────── */
+
+/** Complète `a` avec ce qui lui manque dans `b`. */
+function merge(a: BookCandidate, b?: BookCandidate | null): BookCandidate {
+  if (!b) return a;
+  const pick = <K extends keyof BookCandidate>(k: K) =>
+    (Array.isArray(a[k]) ? ((a[k] as unknown[]).length ? a[k] : b[k]) : (a[k] ?? b[k])) as BookCandidate[K];
+  return {
+    isbn: pick("isbn"),
+    title: a.title || b.title,
+    author: a.author || b.author,
+    categories: pick("categories"),
+    summary: pick("summary"),
+    // une vraie couverture (Google, Open Library par id) passe avant l'URL « au cas où » par ISBN
+    coverUrl: a.coverUrl && !a.coverUrl.includes("default=false") ? a.coverUrl : b.coverUrl ?? a.coverUrl,
+    publisher: pick("publisher"),
+    publishedYear: pick("publishedYear"),
+    pageCount: pick("pageCount"),
+  };
+}
+
+export async function byIsbn(raw: string): Promise<BookCandidate | null> {
+  const isbn = cleanIsbn(raw);
+  if (!isbn) return null;
+  const [g, b, o] = await Promise.all([
+    google(`isbn:${isbn}`, 1),
+    bnf(`bib.isbn adj "${isbn}"`, 1),
+    openLibrary(`isbn=${isbn}`, 1, isbn),
+  ]);
+  const found = [g[0], b[0], o[0]].filter(Boolean) as BookCandidate[];
+  if (!found.length) return null;
+  return found.slice(1).reduce((acc, x) => merge(acc, x), { ...found[0], isbn });
+}
+
+const key = (b: BookCandidate) => `${normalize(b.title).slice(0, 40)}|${normalize(b.author).split(" ").sort((x, y) => y.length - x.length)[0] ?? ""}`;
+
+export async function search(q: string, max = 10): Promise<BookCandidate[]> {
+  const words = q.replace(/["()]/g, " ").trim();
+  if (words.length < 2) return [];
+  const [g, b, o] = await Promise.all([
+    google(words, max),
+    bnf(`bib.anywhere all "${words}" and bib.doctype any "a"`, max),
+    openLibrary(`q=${encodeURIComponent(words)}`, Math.ceil(max / 2)),
+  ]);
+  // On regroupe les éditions d'un même livre et on complète leurs infos entre sources.
+  const groups = new Map<string, BookCandidate>();
+  const order: string[] = [];
+  const interleaved = [...g, ...b, ...o];
+  for (const c of interleaved) {
+    const k = key(c);
+    if (!k.startsWith("|")) {
+      if (groups.has(k)) groups.set(k, merge(groups.get(k)!, c));
+      else {
+        groups.set(k, c);
+        order.push(k);
+      }
+    }
+  }
+  // Les résultats dont le titre contient les mots cherchés passent devant.
+  const nq = normalize(words).split(" ");
+  const score = (c: BookCandidate) => nq.filter((w) => normalize(`${c.title} ${c.author}`).includes(w)).length / nq.length;
+  return order
+    .map((k) => groups.get(k)!)
+    .map((c, i) => ({ c, s: score(c) - i * 0.001 }))
+    .sort((x, y) => y.s - x.s)
+    .slice(0, max)
+    .map((x) => x.c)
+    .map((c) => ({ ...empty(), ...c }));
+}

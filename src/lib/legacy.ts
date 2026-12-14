@@ -43,7 +43,7 @@ export async function convertLegacy(b: LegacyBook): Promise<NewBook> {
     createdAt: b.created_at ? new Date(b.created_at).toISOString() : undefined,
   };
   try {
-    const results = await searchBooks(`intitle:${b.title} ${b.author ? `inauthor:${b.author}` : ""}`, 5);
+    const results = await searchBooks(`${b.title} ${b.author ?? ""}`, 5);
     const t = normalize(b.title);
     const hit = results.find((r) => normalize(r.title).startsWith(t) || t.startsWith(normalize(r.title)));
     if (hit) {
