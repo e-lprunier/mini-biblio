@@ -16,25 +16,29 @@ export function spineColor(title: string) {
 }
 
 /** Bibliothèque vue en étagère : chaque livre est une tranche de reliure. */
-export function Shelf({ books }: { books: Book[] }) {
+export function Shelf({ books, variant = "library" }: { books: Book[]; variant?: "library" | "wishlist" }) {
   return (
-    <div className="shelf">
+    <div className={variant === "wishlist" ? "shelf shelf-wishlist" : "shelf"}>
       {books.map((b) => {
         const h = hash(b.id + b.title);
         const height = 150 + (h % 40); // 150 → 189 px
         const pages = b.pageCount ?? 180 + (h % 220);
         const width = Math.max(30, Math.min(54, 22 + pages / 14));
         const tilt = h % 11 === 0 ? -3 : 0;
+        const ghost = variant === "wishlist" || !b.owned; // livre qu'on n'a pas
         return (
           <div key={b.id} className="shelf-slot" style={{ marginRight: tilt ? 6 : 1 }}>
             <Link
               href={`/livre/${b.id}`}
               title={`${b.title} — ${b.author}`}
-              className="spine relative flex items-center justify-center overflow-hidden px-1"
+              className={`spine relative flex items-center justify-center overflow-hidden px-1 ${ghost ? "spine-ghost" : ""}`}
               style={{
                 height,
                 width,
-                background: `linear-gradient(90deg, rgba(0,0,0,.25), rgba(255,255,255,.06) 35%, rgba(0,0,0,.2)), ${spineColor(b.title)}`,
+                ["--leather" as string]: spineColor(b.title),
+                background: ghost
+                  ? undefined
+                  : `linear-gradient(90deg, rgba(0,0,0,.25), rgba(255,255,255,.06) 35%, rgba(0,0,0,.2)), ${spineColor(b.title)}`,
                 rotate: `${tilt}deg`,
               }}
             >

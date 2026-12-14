@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { LayoutGrid, LibraryBig, ScanBarcode, Search } from "lucide-react";
+import { LayoutGrid, LibraryBig, ScanBarcode, Search, Sparkle } from "lucide-react";
+import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
 import { STATUSES, type Status } from "@/lib/types";
 import { normalize } from "@/lib/normalize";
@@ -32,6 +33,8 @@ export default function LibraryPage() {
   }, [books, tab, q]);
 
   const reading = books.filter((b) => b.status === "en_cours");
+  const owned = shown.filter((b) => b.status !== "wishlist");
+  const wished = shown.filter((b) => b.status === "wishlist");
 
   if (!ready) return <Loading />;
 
@@ -100,20 +103,51 @@ export default function LibraryPage() {
 
         {shown.length === 0 ? (
           <p className="py-16 text-center italic text-parchment-mute">Aucun livre ici pour l&apos;instant.</p>
-        ) : view === "etagere" ? (
-          <Shelf books={shown} />
+        ) : tab === "tout" ? (
+          <>
+            {owned.length > 0 && <Books books={owned} view={view} />}
+            {wished.length > 0 && (
+              <div className="space-y-3 pt-4">
+                <h2 className="flex items-baseline gap-2">
+                  <span className="gilt text-2xl">Ma wishlist</span>
+                  <span className="text-sm italic text-parchment-mute">— pas encore sur mes étagères</span>
+                </h2>
+                <Books books={wished} view={view} variant="wishlist" />
+              </div>
+            )}
+          </>
         ) : (
-          <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5">
-            {shown.map((b) => (
-              <Link key={b.id} href={`/livre/${b.id}`} className="group">
-                <BookCover book={b} className="transition-transform group-hover:-translate-y-1" />
-                <p className="mt-2 text-[0.9rem] leading-tight text-parchment line-clamp-2">{b.title}</p>
-                {b.rating ? <Stars value={b.rating} size={12} /> : <p className="text-xs italic text-parchment-mute line-clamp-1">{b.author}</p>}
-              </Link>
-            ))}
-          </div>
+          <Books books={shown} view={view} variant={tab === "wishlist" ? "wishlist" : "library"} />
         )}
       </section>
+    </div>
+  );
+}
+
+function Books({ books, view, variant = "library" }: { books: Book[]; view: "etagere" | "grille"; variant?: "library" | "wishlist" }) {
+  if (view === "etagere") return <Shelf books={books} variant={variant} />;
+  return (
+    <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5">
+      {books.map((b) => {
+        const ghost = variant === "wishlist" || !b.owned;
+        return (
+          <Link key={b.id} href={`/livre/${b.id}`} className="group">
+            <div className="relative">
+              <BookCover book={b} className={`transition-transform group-hover:-translate-y-1 ${ghost ? "opacity-55 saturate-50" : ""}`} />
+              {ghost && (
+                <span className="absolute inset-0 rounded-[3px_8px_8px_3px] border-[1.5px] border-dashed border-brass/60" />
+              )}
+              {variant === "wishlist" && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-brass text-ink shadow">
+                  <Sparkle size={13} />
+                </span>
+              )}
+            </div>
+            <p className="mt-2 text-[0.9rem] leading-tight text-parchment line-clamp-2">{b.title}</p>
+            {b.rating ? <Stars value={b.rating} size={12} /> : <p className="text-xs italic text-parchment-mute line-clamp-1">{b.author}</p>}
+          </Link>
+        );
+      })}
     </div>
   );
 }
