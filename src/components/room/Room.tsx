@@ -9,25 +9,19 @@ import { BookReveal } from "./BookReveal";
 type Side = "left" | "right";
 type Picked = { book: Book; rect: DOMRect };
 
-/* Position de la caméra quand on s'approche d'une bibliothèque.
-   Chaque bibliothèque occupe ~40 % de la largeur, centrée à 23 % (gauche) ou 77 % (droite) :
-   on décale la scène pour la ramener au centre, puis on agrandit. */
-const CAMERA: Record<Side, string> = {
-  left: "scale(2.35) translate(27%, 11%)",
-  right: "scale(2.35) translate(-27%, 11%)",
+/* Repères dans la photo (en % de l'image 1536 × 2720) */
+const SPOTS = {
+  left: { left: 0, top: 4, width: 33, height: 67 },   // bibliothèque de gauche : Wishlist
+  right: { left: 69, top: 4, width: 31, height: 67 }, // bibliothèque de droite : mes livres
+  table: { left: 26, top: 66, width: 47, height: 10 }, // plateau de la table basse
+  lamp: { x: 49, y: 60 },                              // abat-jour
 };
 
-function hash(s: string) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
-/** Répartit les livres sur les rayons de la vue d'ensemble. */
-function toRows(books: Book[], rows: number) {
-  const perRow = Math.max(7, Math.ceil(books.length / rows));
-  return Array.from({ length: rows }, (_, i) => books.slice(i * perRow, (i + 1) * perRow));
-}
+/* Caméra : on ramène le centre de la bibliothèque au centre de l'écran, puis on s'approche. */
+const CAMERA: Record<Side, string> = {
+  left: "scale(2.5) translate(33.5%, 12%)",
+  right: "scale(2.5) translate(-34.5%, 12%)",
+};
 
 export function Room({ books, onClassic }: { books: Book[]; onClassic: () => void }) {
   const [focus, setFocus] = useState<Side | null>(null);
@@ -102,48 +96,60 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
         </button>
       </div>
 
-      <div className="room h-[calc(100dvh-14rem)] min-h-[460px] sm:h-[min(74vh,720px)]">
-        {/* ── La pièce ── */}
+      <div className="room mx-auto aspect-[1536/2720] max-h-[calc(100dvh-13.5rem)] min-h-[440px] w-auto max-w-full sm:max-h-[78vh]">
+        {/* ── La pièce (photo) ── */}
         <div
-          className="room-stage"
-          style={{ transform: focus ? CAMERA[focus] : "none", filter: close ? "blur(2px) brightness(.6)" : "none" }}
+          className="room-scene"
+          style={{ transform: focus ? CAMERA[focus] : undefined, filter: close ? "blur(2.5px) brightness(.62)" : "none" }}
         >
-          <div className="room-wall" />
-          <div className="room-floor" />
-          <div className="room-painting" />
-          <div className="room-rug" />
+          <div className={`room-photo ${focus ? "" : "breathing"}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/piece/bibliotheque.webp" alt="" draggable={false} fetchPriority="high" className="h-full w-full select-none object-cover" />
+          </div>
 
-          <Bookcase side="left" label="Wishlist" count={wishlist.length} books={wishlist} ghost onOpen={() => approach("left")} />
-          <Bookcase side="right" label="Ma bibliothèque" count={owned.length} books={owned} onOpen={() => approach("right")} />
-
-          {/* Table basse, lampe et lecture en cours */}
-          <div className="room-table">
-            <div className="room-table-top" />
-            <div className="room-table-leg" style={{ left: "8%" }} />
-            <div className="room-table-leg" style={{ right: "8%" }} />
-            {reading.slice(0, 2).map((b, i) => (
-              <button
-                key={b.id}
-                aria-label={`En cours : ${b.title}`}
-                className="table-book overflow-hidden"
-                style={{
-                  left: i === 0 ? "44%" : "68%",
-                  ["--rot" as string]: i === 0 ? "-9deg" : "7deg",
-                  background: b.coverUrl ? `center/cover url("${b.coverUrl}"), ${spineColor(b.title)}` : spineColor(b.title),
-                }}
-                onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
-              />
+          {/* Lumière de la lampe qui vacille + poussière dorée dans le faisceau */}
+          <div className="room-lamplight" style={{ left: `${SPOTS.lamp.x}%`, top: `${SPOTS.lamp.y}%` }} />
+          <div className="room-dust" style={{ left: `${SPOTS.lamp.x - 14}%`, top: `${SPOTS.lamp.y - 16}%` }}>
+            {Array.from({ length: 9 }, (_, i) => (
+              <span key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i * 1.3) % 7}s`, animationDuration: `${7 + (i % 4) * 2}s` }} />
             ))}
-            {reading.length === 0 && (
-              <div className="table-book" style={{ left: "52%", ["--rot" as string]: "6deg", background: "#5b3a22", cursor: "default" }} />
-            )}
           </div>
-          <div className="room-lamp">
-            <div className="room-lamp-shade" />
-            <div className="room-lamp-foot" />
-          </div>
-          <div className="room-glow" />
-          <div className="room-vignette" />
+
+          {/* Zones tactiles : les deux bibliothèques */}
+          {(["left", "right"] as const).map((side) => (
+            <button
+              key={side}
+              aria-label={side === "left" ? `S'approcher de la Wishlist (${wishlist.length} livres)` : `S'approcher de ma bibliothèque (${owned.length} livres)`}
+              onClick={() => approach(side)}
+              className="room-hotspot"
+              style={{ left: `${SPOTS[side].left}%`, top: `${SPOTS[side].top}%`, width: `${SPOTS[side].width}%`, height: `${SPOTS[side].height}%` }}
+            >
+              <span className="room-plaque">
+                {side === "left" ? "Wishlist" : "Ma bibliothèque"} · {side === "left" ? wishlist.length : owned.length}
+              </span>
+            </button>
+          ))}
+
+          {/* Lecture en cours posée sur la table */}
+          {reading.slice(0, 2).map((b, i) => (
+            <button
+              key={b.id}
+              aria-label={`En cours : ${b.title}`}
+              className="room-tablebook"
+              style={{
+                left: `${i === 0 ? 55 : 36}%`,
+                top: `${SPOTS.table.top - 6}%`,
+                ["--rot" as string]: i === 0 ? "-7deg" : "9deg",
+                background: b.coverUrl ? `center/cover url("${b.coverUrl}"), ${spineColor(b.title)}` : spineColor(b.title),
+              }}
+              onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+            />
+          ))}
+          {reading.length > 0 && (
+            <span className="room-label" style={{ left: `${SPOTS.table.left + SPOTS.table.width / 2}%`, top: `${SPOTS.table.top + 6.5}%` }}>
+              En cours · {reading.length}
+            </span>
+          )}
         </div>
 
         {/* ── Gros plan sur une bibliothèque ── */}
@@ -183,8 +189,8 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
         )}
 
         {hint && !focus && (
-          <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs italic text-parchment-dim/90 drop-shadow">
-            Touche une bibliothèque pour t&apos;en approcher · le livre sur la table pour ta lecture en cours
+          <p className="pointer-events-none absolute inset-x-0 bottom-3 px-3 text-center text-xs italic text-parchment-dim drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
+            Touche une bibliothèque pour t&apos;en approcher
           </p>
         )}
       </div>
@@ -192,66 +198,4 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
       {picked && <BookReveal key={picked.book.id} book={picked.book} from={picked.rect} onClose={putBack} />}
     </div>
   );
-}
-
-function Bookcase({
-  side,
-  label,
-  count,
-  books,
-  ghost,
-  onOpen,
-}: {
-  side: Side;
-  label: string;
-  count: number;
-  books: Book[];
-  ghost?: boolean;
-  onOpen: () => void;
-}) {
-  const ROWS = 5;
-  const rows = toRows(books, ROWS);
-  return (
-    <button aria-label={`S'approcher de : ${label} (${count} livres)`} onClick={onOpen} className={`case case-${side}`}>
-      <span className="case-plaque">
-        {label} · {count}
-      </span>
-      <div className="case-shelves" style={{ ["--rows" as string]: ROWS }}>
-        {rows.map((row, i) => (
-          <div key={i} className="case-row">
-            {row.length === 0 && <Decor kind={(i + (side === "left" ? 1 : 0)) % 3} />}
-            {row.map((b) => {
-              const h = hash(b.id + b.title);
-              const pages = b.pageCount ?? 180 + (h % 220);
-              return (
-                <span
-                  key={b.id}
-                  className={`mini-spine ${ghost || !b.owned ? "ghost" : ""}`}
-                  style={{
-                    width: `${Math.max(5, Math.min(11, 4 + pages / 70))}%`,
-                    height: `${62 + (h % 26)}%`,
-                    backgroundColor: ghost || !b.owned ? `${spineColor(b.title)}55` : spineColor(b.title),
-                  }}
-                />
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    </button>
-  );
-}
-
-/** Un objet sur un rayon vide : globe, pile de livres couchés ou bougeoir. */
-function Decor({ kind }: { kind: number }) {
-  if (kind === 0) return <span className="decor-globe" />;
-  if (kind === 1)
-    return (
-      <span className="decor-stack">
-        <span style={{ background: "#7a2328", width: "100%" }} />
-        <span style={{ background: "#23412f", width: "88%", marginLeft: "6%" }} />
-        <span style={{ background: "#8a6220", width: "94%" }} />
-      </span>
-    );
-  return <span className="decor-candle" />;
 }
