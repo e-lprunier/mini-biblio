@@ -2,21 +2,19 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { LayoutGrid, LibraryBig, ScanBarcode, Search, Sparkle } from "lucide-react";
-import type { Book } from "@/lib/types";
+import { ScanBarcode, Search } from "lucide-react";
+import { Books, ViewToggle, useView } from "@/components/Books";
 import { useLibrary } from "@/lib/library";
 import { STATUSES, type Status } from "@/lib/types";
 import { normalize } from "@/lib/normalize";
-import { Shelf } from "@/components/Shelf";
 import { BookCover } from "@/components/BookCover";
-import { Stars } from "@/components/Stars";
 
 type Tab = Status | "tout";
 
 export default function LibraryPage() {
   const { books, ready, error } = useLibrary();
   const [tab, setTab] = useState<Tab>("tout");
-  const [view, setView] = useState<"etagere" | "grille">("etagere");
+  const [view, setView] = useView();
   const [q, setQ] = useState("");
 
   const counts = useMemo(() => {
@@ -68,7 +66,7 @@ export default function LibraryPage() {
 
       <section className="space-y-4">
         <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-          {([{ id: "tout", short: "Tout" }, ...STATUSES] as { id: Tab; short: string }[]).map((s) => (
+          {([{ id: "tout", short: "Tout" }, ...STATUSES.filter((x) => x.id !== "wishlist")] as { id: Tab; short: string }[]).map((s) => (
             <button
               key={s.id}
               onClick={() => setTab(s.id)}
@@ -87,18 +85,7 @@ export default function LibraryPage() {
             <Search size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-parchment-mute" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher dans ma bibliothèque" className="field !pl-9 !py-2" />
           </label>
-          <div className="flex rounded-full border border-brass/25 p-0.5">
-            {(["etagere", "grille"] as const).map((v) => (
-              <button
-                key={v}
-                onClick={() => setView(v)}
-                aria-label={v === "etagere" ? "Vue étagère" : "Vue grille"}
-                className={`rounded-full p-2 ${view === v ? "bg-brass/20 text-brass-light" : "text-parchment-mute"}`}
-              >
-                {v === "etagere" ? <LibraryBig size={18} /> : <LayoutGrid size={18} />}
-              </button>
-            ))}
-          </div>
+          <ViewToggle view={view} onChange={setView} />
         </div>
 
         {shown.length === 0 ? (
@@ -124,34 +111,6 @@ export default function LibraryPage() {
   );
 }
 
-function Books({ books, view, variant = "library" }: { books: Book[]; view: "etagere" | "grille"; variant?: "library" | "wishlist" }) {
-  if (view === "etagere") return <Shelf books={books} variant={variant} />;
-  return (
-    <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5">
-      {books.map((b) => {
-        const ghost = variant === "wishlist" || !b.owned;
-        return (
-          <Link key={b.id} href={`/livre/${b.id}`} className="group">
-            <div className="relative">
-              <BookCover book={b} className={`transition-transform group-hover:-translate-y-1 ${ghost ? "opacity-55 saturate-50" : ""}`} />
-              {ghost && (
-                <span className="absolute inset-0 rounded-[3px_8px_8px_3px] border-[1.5px] border-dashed border-brass/60" />
-              )}
-              {variant === "wishlist" && (
-                <span className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-brass text-ink shadow">
-                  <Sparkle size={13} />
-                </span>
-              )}
-            </div>
-            <p className="mt-2 text-[0.9rem] leading-tight text-parchment line-clamp-2">{b.title}</p>
-            {b.rating ? <Stars value={b.rating} size={12} /> : <p className="text-xs italic text-parchment-mute line-clamp-1">{b.author}</p>}
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
-
 function Loading() {
   return <p className="py-24 text-center italic text-parchment-mute">On allume la lampe…</p>;
 }
@@ -164,7 +123,7 @@ function Empty() {
       <p className="text-parchment-dim">Scanne le code-barres d&apos;un livre ou cherche-le par son titre pour commencer ta bibliothèque.</p>
       <div className="mt-8 flex flex-col items-center gap-3">
         <Link href="/ajouter" className="btn-brass flex items-center gap-2 px-6 py-3"><ScanBarcode size={20} /> Ajouter un livre</Link>
-        <Link href="/profil#import" className="text-sm text-brass underline-offset-4 hover:underline">Importer mon ancienne bibliothèque</Link>
+        <Link href="/recommandations" className="text-sm text-brass underline-offset-4 hover:underline">Ou laisse-toi inspirer par les recommandations</Link>
       </div>
     </div>
   );

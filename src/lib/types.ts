@@ -48,3 +48,19 @@ export type BookCandidate = Pick<
 
 export type NewBook = BookCandidate &
   Partial<Pick<Book, "status" | "owned" | "rating" | "review" | "startedAt" | "finishedAt" | "createdAt">>;
+
+export interface Profile {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  isPublic: boolean;
+}
+
+export interface Recommendation extends BookCandidate {
+  key: string;
+  score: number;
+  reason: string;
+  source: "auteur" | "theme" | "similarite";
+}

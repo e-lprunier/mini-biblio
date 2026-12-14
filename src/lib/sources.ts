@@ -55,7 +55,9 @@ function fromGoogle(item: GBVolume): BookCandidate | null {
   };
 }
 
-async function google(q: string, max: number): Promise<BookCandidate[]> {
+export const hasGoogleKey = () => Boolean(process.env.GOOGLE_BOOKS_API_KEY);
+
+export async function google(q: string, max: number): Promise<BookCandidate[]> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   if (!key) return [];
   const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books&key=${key}`);

@@ -1,126 +1,150 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Cloud, HardDrive, Upload } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { Check, Copy, Globe, HardDrive, Lock, LogOut } from "lucide-react";
 import { useLibrary } from "@/lib/library";
-import { STATUSES } from "@/lib/types";
-import { convertLegacy, parseLegacy } from "@/lib/legacy";
-import { findMatch } from "@/lib/normalize";
 import { isCloud, supabase } from "@/lib/supabase";
+import { Stats } from "@/components/Stats";
+import { Avatar } from "@/components/Avatar";
+import type { Profile } from "@/lib/types";
 
 export default function ProfilePage() {
-  const { books, mode, session } = useLibrary();
-
-  const stats = useMemo(() => {
-    const year = new Date().getFullYear();
-    const read = books.filter((b) => b.status === "lu");
-    const rated = read.filter((b) => b.rating);
-    const authors = new Map<string, number>();
-    for (const b of read) if (b.author) authors.set(b.author, (authors.get(b.author) ?? 0) + 1);
-    return {
-      readThisYear: read.filter((b) => b.finishedAt?.startsWith(String(year))).length,
-      avg: rated.length ? rated.reduce((s, b) => s + (b.rating ?? 0), 0) / rated.length : null,
-      pages: read.reduce((s, b) => s + (b.pageCount ?? 0), 0),
-      owned: books.filter((b) => b.owned).length,
-      topAuthor: [...authors.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
-    };
-  }, [books]);
+  const { books, mode, session, profile } = useLibrary();
 
   return (
     <div className="rise mx-auto max-w-2xl space-y-8">
-      <h1 className="gilt text-4xl">Mon cabinet de lecture</h1>
+      {mode === "cloud" && profile ? (
+        <ProfileHeader profile={profile} email={session?.user.email ?? ""} />
+      ) : (
+        <h1 className="gilt text-4xl">Mon cabinet de lecture</h1>
+      )}
 
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label={`Lus en ${new Date().getFullYear()}`} value={stats.readThisYear} />
-        <Stat label="Note moyenne" value={stats.avg ? stats.avg.toFixed(1) + " ★" : "—"} />
-        <Stat label="Pages lues" value={stats.pages ? stats.pages.toLocaleString("fr-FR") : "—"} />
-        <Stat label="Livres possédés" value={stats.owned} />
-      </section>
+      <Stats books={books} />
 
-      <section className="panel divide-y divide-brass/10">
-        {STATUSES.map((s) => (
-          <div key={s.id} className="flex justify-between px-4 py-2.5">
-            <span className="text-parchment-dim">{s.label}</span>
-            <span className="text-brass-light">{books.filter((b) => b.status === s.id).length}</span>
-          </div>
-        ))}
-      </section>
+      {mode === "cloud" && profile && <ProfileSettings key={profile.id + profile.username} profile={profile} />}
 
-      <Import />
-
-      <section className="panel space-y-2 p-4 text-sm text-parchment-dim">
-        {mode === "cloud" ? (
-          <>
-            <p className="flex items-center gap-2"><Cloud size={16} className="text-brass" /> Synchronisé — connecté en tant que <b>{session?.user.email}</b></p>
-            <button onClick={() => isCloud && supabase().auth.signOut()} className="btn-ghost mt-2 px-4 py-1.5">Se déconnecter</button>
-          </>
-        ) : (
-          <p className="flex items-start gap-2">
-            <HardDrive size={16} className="mt-0.5 shrink-0 text-brass" />
-            Mode local : tes livres sont enregistrés dans ce navigateur uniquement. Configure Supabase pour les synchroniser entre ton téléphone et ton ordinateur.
-          </p>
-        )}
-      </section>
+      {mode === "cloud" ? (
+        <button onClick={() => isCloud && supabase().auth.signOut()} className="btn-ghost mx-auto flex items-center gap-2 px-4 py-2">
+          <LogOut size={16} /> Se déconnecter
+        </button>
+      ) : (
+        <p className="panel flex items-start gap-2 p-4 text-sm text-parchment-dim">
+          <HardDrive size={16} className="mt-0.5 shrink-0 text-brass" />
+          Mode local : tes livres sont enregistrés dans ce navigateur uniquement.
+        </p>
+      )}
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+function ProfileHeader({ profile, email }: { profile: Profile; email: string }) {
   return (
-    <div className="panel p-4 text-center">
-      <p className="gilt text-3xl">{value}</p>
-      <p className="smallcaps mt-1 text-xs text-parchment-mute">{label}</p>
-    </div>
+    <header className="flex items-center gap-4">
+      <Avatar url={profile.avatarUrl} name={profile.displayName || profile.username} size={72} />
+      <div className="min-w-0">
+        <h1 className="gilt text-3xl leading-tight">{profile.displayName || profile.username}</h1>
+        <p className="text-parchment-mute">@{profile.username}</p>
+        <p className="flex items-center gap-1.5 text-sm text-parchment-mute">
+          {profile.isPublic ? <Globe size={14} /> : <Lock size={14} />}
+          {profile.isPublic ? "Profil public" : "Profil privé"} · {email}
+        </p>
+      </div>
+    </header>
   );
 }
 
-function Import() {
-  const { books, add } = useLibrary();
-  const [progress, setProgress] = useState<{ done: number; total: number; skipped: number } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+function ProfileSettings({ profile }: { profile: Profile }) {
+  const { saveProfile } = useLibrary();
+  const [username, setUsername] = useState(profile.username);
+  const [displayName, setDisplayName] = useState(profile.displayName);
+  const [bio, setBio] = useState(profile.bio ?? "");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const publicUrl = typeof window !== "undefined" ? `${window.location.origin}/u/${profile.username}` : `/u/${profile.username}`;
+  const dirty = username !== profile.username || displayName !== profile.displayName || bio !== (profile.bio ?? "");
 
-  async function onFile(file: File) {
-    setErr(null);
-    try {
-      const items = parseLegacy(await file.text());
-      let skipped = 0;
-      const known = [...books];
-      setProgress({ done: 0, total: items.length, skipped: 0 });
-      for (let i = 0; i < items.length; i++) {
-        const nb = await convertLegacy(items[i]);
-        if (findMatch(nb, known)) skipped++;
-        else known.push(await add(nb));
-        setProgress({ done: i + 1, total: items.length, skipped });
-      }
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Fichier illisible");
-      setProgress(null);
-    }
+  async function save() {
+    const err = await saveProfile({ username: username.trim().toLowerCase(), displayName: displayName.trim(), bio: bio.trim() || null });
+    setMsg(err ? { ok: false, text: err } : { ok: true, text: "Profil enregistré." });
+  }
+
+  async function togglePublic() {
+    const err = await saveProfile({ isPublic: !profile.isPublic });
+    if (err) setMsg({ ok: false, text: err });
   }
 
   return (
-    <section id="import" className="panel space-y-3 p-4">
-      <h2 className="smallcaps text-brass">Importer l&apos;ancienne bibliothèque</h2>
-      <p className="text-sm text-parchment-dim">
-        Choisis le fichier <code className="text-brass-light">data/&lt;ton pseudo&gt;/books.json</code> de l&apos;ancienne version. Les couvertures et résumés sont complétés automatiquement ; les livres déjà présents sont ignorés.
-      </p>
-      <label className="btn-ghost inline-flex cursor-pointer items-center gap-2 px-4 py-2">
-        <Upload size={16} /> Choisir le fichier
-        <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-      </label>
-      {progress && (
-        <div>
-          <div className="h-2 overflow-hidden rounded-full bg-black/40">
-            <div className="h-full bg-brass transition-all" style={{ width: `${(progress.done / progress.total) * 100}%` }} />
+    <div className="space-y-6">
+      <section className="panel space-y-3 p-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="flex items-center gap-2 text-lg text-parchment">
+              {profile.isPublic ? <Globe size={18} className="text-brass" /> : <Lock size={18} className="text-brass" />}
+              {profile.isPublic ? "Profil public" : "Profil privé"}
+            </p>
+            <p className="text-sm text-parchment-mute">
+              {profile.isPublic
+                ? "Tout le monde peut voir tes étagères, tes notes et tes avis via ton lien."
+                : "Toi seul vois tes livres. Les autres ne voient que ton pseudo et ta photo."}
+            </p>
           </div>
-          <p className="mt-1 text-sm text-parchment-mute">
-            {progress.done}/{progress.total} livres
-            {progress.skipped ? ` · ${progress.skipped} déjà présents` : ""}
-            {progress.done === progress.total ? " — terminé ✓" : "…"}
-          </p>
+          <button
+            role="switch"
+            aria-checked={profile.isPublic}
+            onClick={togglePublic}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${profile.isPublic ? "bg-brass" : "bg-black/40 ring-1 ring-brass/30"}`}
+          >
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-parchment shadow transition-all ${profile.isPublic ? "left-6" : "left-1"}`} />
+          </button>
         </div>
-      )}
-      {err && <p className="text-sm text-leather-light">{err}</p>}
-    </section>
+        {profile.isPublic && (
+          <div className="flex items-center gap-2">
+            <Link href={`/u/${profile.username}`} className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-sm text-brass-light">
+              {publicUrl}
+            </Link>
+            <button
+              onClick={async () => {
+                try {
+                  if (navigator.share) await navigator.share({ title: "Ma bibliothèque", url: publicUrl });
+                  else {
+                    await navigator.clipboard.writeText(publicUrl);
+                    setCopied(true);
+                  }
+                } catch {
+                  /* partage annulé */
+                }
+              }}
+              className="btn-ghost flex items-center gap-1.5 px-3 py-2 text-sm"
+            >
+              {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copié" : "Partager"}
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="panel space-y-3 p-4">
+        <h2 className="smallcaps text-brass">Mon profil</h2>
+        <label className="block text-sm text-parchment-mute">
+          Pseudo
+          <div className="relative mt-1">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-parchment-mute">@</span>
+            <input value={username} onChange={(e) => setUsername(e.target.value.toLowerCase())} className="field !pl-8" maxLength={30} />
+          </div>
+        </label>
+        <label className="block text-sm text-parchment-mute">
+          Nom affiché
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="field mt-1" maxLength={60} />
+        </label>
+        <label className="block text-sm text-parchment-mute">
+          Bio
+          <textarea value={bio} onChange={(e) => setBio(e.target.value)} rows={2} maxLength={200} placeholder="Ce que j'aime lire…" className="field mt-1 resize-none" />
+        </label>
+        <div className="flex items-center gap-3">
+          <button onClick={save} disabled={!dirty} className="btn-brass px-5 py-2 disabled:opacity-40">Enregistrer</button>
+          {msg && <span className={`text-sm ${msg.ok ? "text-brass-light" : "text-leather-light"}`}>{msg.text}</span>}
+        </div>
+      </section>
+    </div>
   );
 }

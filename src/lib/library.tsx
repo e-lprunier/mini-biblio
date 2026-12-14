@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
-import type { Book, NewBook, Status } from "./types";
+import type { Book, NewBook, Profile, Status } from "./types";
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 
@@ -11,6 +11,8 @@ interface LibraryCtx {
   ready: boolean;
   mode: "local" | "cloud";
   session: Session | null;
+  profile: Profile | null;
+  saveProfile(p: Partial<Profile>): Promise<string | null>;
   books: Book[];
   error: string | null;
   add(b: NewBook): Promise<Book>;
@@ -21,6 +23,15 @@ interface LibraryCtx {
 }
 
 const Ctx = createContext<LibraryCtx | null>(null);
+
+/** Pages accessibles sans être connecté. */
+const PUBLIC_PATHS = ["/connexion", "/u/"];
+const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
+
+type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean };
+export const fromProfileRow = (r: ProfileRow): Profile => ({
+  id: r.id, username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url, bio: r.bio, isPublic: r.is_public,
+});
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -43,6 +54,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [authChecked, setAuthChecked] = useState(!isCloud);
   const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -72,7 +84,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authChecked) return;
     if (isCloud && !session) {
-      if (pathname !== "/connexion") router.replace("/connexion");
+      if (!isPublicPath(pathname)) router.replace("/connexion");
       return;
     }
     repo
@@ -84,6 +96,33 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       .catch((e) => setError(e instanceof Error ? e.message : "Erreur de chargement"))
       .finally(() => setReady(true));
   }, [authChecked, session, repo, pathname, router]);
+
+  // Profil de l'utilisateur connecté
+  useEffect(() => {
+    if (!isCloud || !session) return;
+    supabase()
+      .from("profiles")
+      .select("*")
+      .eq("id", session.user.id)
+      .single()
+      .then(({ data }) => data && setProfile(fromProfileRow(data as ProfileRow)));
+  }, [session]);
+
+  const saveProfile = useCallback(
+    async (p: Partial<Profile>) => {
+      if (!isCloud || !session) return "Non connecté";
+      const row: Record<string, unknown> = {};
+      if (p.username !== undefined) row.username = p.username;
+      if (p.displayName !== undefined) row.display_name = p.displayName;
+      if (p.bio !== undefined) row.bio = p.bio;
+      if (p.isPublic !== undefined) row.is_public = p.isPublic;
+      const { data, error } = await supabase().from("profiles").update(row).eq("id", session.user.id).select().single();
+      if (error) return error.code === "23505" ? "Ce pseudo est déjà pris." : error.code === "23514" ? "Pseudo invalide : 3 à 30 caractères, minuscules, chiffres, « . » ou « _ »." : error.message;
+      setProfile(fromProfileRow(data as ProfileRow));
+      return null;
+    },
+    [session],
+  );
 
   const add = useCallback(
     async (b: NewBook) => {
@@ -126,6 +165,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     ready: authChecked && (signedOut || ready),
     mode: isCloud ? "cloud" : "local",
     session,
+    profile: signedOut ? null : profile,
+    saveProfile,
     books: signedOut ? [] : books,
     error,
     add,

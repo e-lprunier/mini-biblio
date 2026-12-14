@@ -16,7 +16,7 @@ export function spineColor(title: string) {
 }
 
 /** Bibliothèque vue en étagère : chaque livre est une tranche de reliure. */
-export function Shelf({ books, variant = "library" }: { books: Book[]; variant?: "library" | "wishlist" }) {
+export function Shelf({ books, variant = "library", linkable = true }: { books: Book[]; variant?: "library" | "wishlist"; linkable?: boolean }) {
   return (
     <div className={variant === "wishlist" ? "shelf shelf-wishlist" : "shelf"}>
       {books.map((b) => {
@@ -29,7 +29,8 @@ export function Shelf({ books, variant = "library" }: { books: Book[]; variant?:
         return (
           <div key={b.id} className="shelf-slot" style={{ marginRight: tilt ? 6 : 1 }}>
             <Link
-              href={`/livre/${b.id}`}
+              href={linkable ? `/livre/${b.id}` : "#"}
+              onClick={linkable ? undefined : (e) => e.preventDefault()}
               title={`${b.title} — ${b.author}`}
               className={`spine relative flex items-center justify-center overflow-hidden px-1 ${ghost ? "spine-ghost" : ""}`}
               style={{

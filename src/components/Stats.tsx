@@ -1,0 +1,36 @@
+"use client";
+
+import { useMemo } from "react";
+import type { Book } from "@/lib/types";
+
+export function Stats({ books }: { books: Book[] }) {
+  const s = useMemo(() => {
+    const year = new Date().getFullYear();
+    const read = books.filter((b) => b.status === "lu");
+    const rated = read.filter((b) => b.rating);
+    return {
+      year,
+      readThisYear: read.filter((b) => b.finishedAt?.startsWith(String(year))).length,
+      read: read.length,
+      avg: rated.length ? rated.reduce((acc, b) => acc + (b.rating ?? 0), 0) / rated.length : null,
+      owned: books.filter((b) => b.owned).length,
+    };
+  }, [books]);
+  return (
+    <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Stat label="Livres lus" value={s.read} />
+      <Stat label={`Lus en ${s.year}`} value={s.readThisYear} />
+      <Stat label="Note moyenne" value={s.avg ? s.avg.toFixed(1) + " ★" : "—"} />
+      <Stat label="Possédés" value={s.owned} />
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="panel p-4 text-center">
+      <p className="gilt text-3xl">{value}</p>
+      <p className="smallcaps mt-1 text-xs text-parchment-mute">{label}</p>
+    </div>
+  );
+}

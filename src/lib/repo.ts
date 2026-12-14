@@ -77,7 +77,7 @@ export class LocalRepo implements BookRepo {
 
 /* ---------- Mode cloud (Supabase) ---------- */
 
-type Row = {
+export type Row = {
   id: string;
   isbn: string | null;
   title: string;
@@ -98,7 +98,7 @@ type Row = {
   updated_at: string;
 };
 
-const fromRow = (r: Row): Book => ({
+export const fromRow = (r: Row): Book => ({
   id: r.id,
   isbn: r.isbn,
   title: r.title,
