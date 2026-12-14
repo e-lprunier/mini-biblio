@@ -237,12 +237,13 @@ body {
 /* ═════════════════ La pièce-bibliothèque ═════════════════ */
 
 .room {
-  position: relative;
-  overflow: hidden;
-  border-radius: 14px;
-  box-shadow: 0 0 0 1px rgba(201, 164, 92, 0.18), 0 30px 60px -30px rgba(0, 0, 0, 0.9);
+  overflow: clip; /* « hidden » laisserait le navigateur faire défiler la scène vers un élément touché */
   background: #120b07;
   isolation: isolate;
+}
+/* Écran immersif : sur mobile, la pièce remplace le bandeau de l'app */
+@media (max-width: 639px) {
+  body[data-immersive] > div > header { display: none; }
 }
 
 /* La scène (photo) zoome comme une caméra qui s'approche */
@@ -334,7 +335,7 @@ body {
   background: radial-gradient(ellipse at center, rgba(12, 7, 3, 0.72), rgba(12, 7, 3, 0.35) 60%, transparent 75%);
   text-shadow: 0 0 1px rgba(90, 60, 20, 0.9), 0 1px 0 rgba(0, 0, 0, 0.9), 0 0 10px rgba(240, 200, 120, 0.35);
 }
-.room-plaque { top: 1.5%; font-size: clamp(0.64rem, 2.9vw, 0.98rem); padding-inline: 0.6em; }
+.room-plaque { top: 6.4%; left: var(--px, 50%); font-size: clamp(0.64rem, 2.9vw, 0.98rem); padding-inline: 0.6em; }
 .room-label { font-size: clamp(0.6rem, 2.6vw, 0.82rem); }
 .room-plaque::before,
 .room-plaque::after,
@@ -425,7 +426,7 @@ body {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: 3.2rem 0.9rem 1.2rem;
+  padding: calc(env(safe-area-inset-top) + 3.4rem) 0.9rem 1.2rem;
   background: linear-gradient(90deg, rgba(20, 12, 7, 0.75), rgba(30, 18, 10, 0.45) 10%, rgba(30, 18, 10, 0.45) 90%, rgba(20, 12, 7, 0.75));
   box-shadow: inset 10px 0 18px -8px rgba(0, 0, 0, 0.8), inset -10px 0 18px -8px rgba(0, 0, 0, 0.8);
   transition: opacity 0.45s ease;
@@ -441,4 +442,13 @@ body {
   font-weight: 600;
   letter-spacing: 0.05em;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Grand écran : la photo entière au centre, sur un fond flouté de la même photo */
+.room-backdrop {
+  position: absolute;
+  inset: -5%;
+  background: center / cover url("/piece/bibliotheque.webp");
+  filter: blur(28px) brightness(0.6);
+  transform: scale(1.1);
 }
