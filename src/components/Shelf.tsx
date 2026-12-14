@@ -16,7 +16,18 @@ export function spineColor(title: string) {
 }
 
 /** Bibliothèque vue en étagère : chaque livre est une tranche de reliure. */
-export function Shelf({ books, variant = "library", linkable = true }: { books: Book[]; variant?: "library" | "wishlist"; linkable?: boolean }) {
+export function Shelf({
+  books,
+  variant = "library",
+  linkable = true,
+  onPick,
+}: {
+  books: Book[];
+  variant?: "library" | "wishlist";
+  linkable?: boolean;
+  /** Si fourni, un tap sort le livre du rayon au lieu d'ouvrir sa fiche. */
+  onPick?: (book: Book, rect: DOMRect, el: HTMLElement) => void;
+}) {
   return (
     <div className={variant === "wishlist" ? "shelf shelf-wishlist" : "shelf"}>
       {books.map((b) => {
@@ -30,7 +41,17 @@ export function Shelf({ books, variant = "library", linkable = true }: { books: 
           <div key={b.id} className="shelf-slot" style={{ marginRight: tilt ? 6 : 1 }}>
             <Link
               href={linkable ? `/livre/${b.id}` : "#"}
-              onClick={linkable ? undefined : (e) => e.preventDefault()}
+              data-book={b.id}
+              onClick={
+                onPick
+                  ? (e) => {
+                      e.preventDefault();
+                      onPick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget);
+                    }
+                  : linkable
+                    ? undefined
+                    : (e) => e.preventDefault()
+              }
               title={`${b.title} — ${b.author}`}
               className={`spine relative flex items-center justify-center overflow-hidden px-1 ${ghost ? "spine-ghost" : ""}`}
               style={{
