@@ -57,10 +57,10 @@ function fromGoogle(item: GBVolume): BookCandidate | null {
 
 export const hasGoogleKey = () => Boolean(process.env.GOOGLE_BOOKS_API_KEY);
 
-export async function google(q: string, max: number): Promise<BookCandidate[]> {
+export async function google(q: string, max: number, lang?: string): Promise<BookCandidate[]> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   if (!key) return [];
-  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books&key=${key}`);
+  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${lang ? `&langRestrict=${lang}` : ""}&key=${key}`);
   const data = (await r?.json().catch(() => null)) as { items?: GBVolume[] } | null;
   return (data?.items ?? []).map(fromGoogle).filter((b): b is BookCandidate => !!b);
 }

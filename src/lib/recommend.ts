@@ -58,14 +58,14 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 24
   const g = hasGoogleKey();
 
   const authorQueries = authors.map(async (a) => {
-    const res = g ? await google(`inauthor:"${a.label}"`, 15) : await search(a.label, 15);
+    const res = g ? await google(`inauthor:"${a.label}"`, 20, "fr") : await search(a.label, 15);
     const ln = lastWord(a.label);
     return res
       .filter((c) => normalize(c.author).includes(ln))
       .map((c, i) => ({ c, score: a.weight * (1 - i * 0.03), reason: `Du même auteur que « ${a.from} »`, source: "auteur" as const }));
   });
   const themeQueries = themes.map(async (t) => {
-    const res = g ? await google(`subject:"${t.label}"`, 15) : await search(t.label, 12);
+    const res = g ? await google(`subject:"${t.label}"`, 20, "fr") : await search(t.label, 12);
     return res.map((c, i) => ({ c, score: t.weight * 0.7 * (1 - i * 0.03), reason: `Thème « ${t.label} », comme « ${t.from} »`, source: "theme" as const }));
   });
 
@@ -73,12 +73,20 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 24
 
   const owned = books.map((b) => ({ ...b, id: "", coverUrl: null, summary: null, publisher: null, publishedYear: null, pageCount: null, owned: true, review: null, startedAt: null, finishedAt: null, createdAt: "", updatedAt: "" })) as Book[];
   const banned = new Set(dismissed);
+  // Titres déjà présents : on écarte aussi leurs autres éditions (« Le Prince — Édition prestige »…)
+  const ownedTitles = books.map((b) => normalize(b.title.split(/\s[:—–-]\s/)[0])).filter((t) => t.length >= 6);
+  const isOtherEdition = (title: string) => {
+    const t = normalize(title);
+    return ownedTitles.some((o) => t === o || t.startsWith(o + " ") || t.endsWith(" " + o) || t.includes(" " + o + " "));
+  };
   const best = new Map<string, Recommendation>();
 
   for (const { c, score, reason, source } of all) {
     if (!c.title || !c.author) continue;
     const key = recKey(c);
-    if (banned.has(key) || findMatch(c, owned)) continue;
+    if (banned.has(key) || findMatch(c, owned) || isOtherEdition(c.title)) continue;
+    // Coffrets, lots et kits : rarement ce qu'on cherche
+    if (/\b(coffret|kit|lot de|pack|box set|tome \d+ (a|à) \d+)\b/i.test(c.title)) continue;
     // petit bonus aux fiches complètes : plus agréables à parcourir
     const s = score + (c.coverUrl && !c.coverUrl.includes("default=false") ? 0.15 : 0) + (c.summary ? 0.15 : 0);
     // on regroupe aussi les éditions d'un même livre
