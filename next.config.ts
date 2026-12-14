@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
 
+// App essentiellement côté client (données dans le navigateur ou Supabase) :
+// pas besoin de Cache Components.
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
   turbopack: {
     rules: {
       "*.css": {

@@ -1,0 +1,147 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { Trash2 } from "lucide-react";
+import { useLibrary } from "@/lib/library";
+import { BookCover } from "@/components/BookCover";
+import { StatusPicker } from "@/components/StatusPicker";
+import { Stars } from "@/components/Stars";
+import { BuyLinks } from "@/components/BuyLinks";
+
+export function BookDetail() {
+  const { id } = useParams<{ id: string }>();
+  const { books, ready, update, setStatus, remove } = useLibrary();
+  const router = useRouter();
+  const book = books.find((b) => b.id === id);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fullSummary, setFullSummary] = useState(false);
+
+
+  if (!ready) return null;
+  if (!book)
+    return (
+      <div className="py-20 text-center">
+        <p className="italic text-parchment-mute">Ce livre n&apos;est pas (ou plus) sur tes étagères.</p>
+        <Link href="/" className="mt-4 inline-block text-brass">← Retour à la bibliothèque</Link>
+      </div>
+    );
+
+  const showDates = book.status === "en_cours" || book.status === "lu" || book.status === "abandonne";
+
+  return (
+    <article className="rise mx-auto max-w-3xl space-y-7">
+      <Link href="/" className="text-sm text-brass">← Bibliothèque</Link>
+
+      <header className="flex flex-col gap-6 sm:flex-row">
+        <BookCover book={book} className="mx-auto w-44 shrink-0 sm:mx-0 sm:w-52" />
+        <div className="min-w-0 text-center sm:text-left">
+          <h1 className="font-display text-4xl font-semibold leading-[1.05] text-parchment sm:text-5xl">{book.title}</h1>
+          <p className="mt-2 text-xl italic text-brass-light">{book.author}</p>
+          <p className="mt-2 text-sm text-parchment-mute">
+            {[book.publisher, book.publishedYear, book.pageCount && `${book.pageCount} pages`, book.isbn && `ISBN ${book.isbn}`]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {book.categories.length > 0 && (
+            <div className="mt-3 flex flex-wrap justify-center gap-1.5 sm:justify-start">
+              {book.categories.map((c) => (
+                <span key={c} className="rounded-full bg-bottle/60 px-2.5 py-0.5 text-xs text-parchment-dim ring-1 ring-bottle-light/50">{c}</span>
+              ))}
+            </div>
+          )}
+          <div className="mt-4 flex justify-center sm:justify-start">
+            <Stars value={book.rating} onChange={(rating) => update(book.id, { rating })} size={28} />
+          </div>
+        </div>
+      </header>
+
+      <section className="panel space-y-4 p-4">
+        <StatusPicker value={book.status} onChange={(s) => setStatus(book, s)} />
+        <label className="flex items-center gap-3 text-parchment-dim">
+          <input
+            type="checkbox"
+            checked={book.owned}
+            onChange={(e) => update(book.id, { owned: e.target.checked })}
+            className="h-5 w-5 accent-[#c9a45c]"
+          />
+          Je le possède
+        </label>
+        {showDates && (
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-parchment-mute">
+              Commencé le
+              <input type="date" value={book.startedAt ?? ""} onChange={(e) => update(book.id, { startedAt: e.target.value || null })} className="field mt-1 !py-2" />
+            </label>
+            {book.status !== "en_cours" && (
+              <label className="text-sm text-parchment-mute">
+                {book.status === "lu" ? "Terminé le" : "Abandonné le"}
+                <input type="date" value={book.finishedAt ?? ""} onChange={(e) => update(book.id, { finishedAt: e.target.value || null })} className="field mt-1 !py-2" />
+              </label>
+            )}
+          </div>
+        )}
+      </section>
+
+      {(book.status === "wishlist" || !book.owned) && (
+        <section>
+          <h2 className="smallcaps mb-3 text-brass">Se le procurer</h2>
+          <BuyLinks book={book} />
+        </section>
+      )}
+
+      {book.summary && (
+        <section>
+          <h2 className="smallcaps mb-2 text-brass">Résumé</h2>
+          <p className={`leading-relaxed text-parchment-dim ${fullSummary ? "" : "line-clamp-5"}`}>{book.summary}</p>
+          {book.summary.length > 320 && (
+            <button onClick={() => setFullSummary(!fullSummary)} className="mt-1 text-sm text-brass">
+              {fullSummary ? "Réduire" : "Lire la suite"}
+            </button>
+          )}
+        </section>
+      )}
+
+      <section>
+        <h2 className="smallcaps mb-2 text-brass">Mon avis</h2>
+        <ReviewBox key={book.id} initial={book.review ?? ""} onSave={(review) => update(book.id, { review })} />
+      </section>
+
+      <p className="fleuron text-lg">❦</p>
+
+      <div className="flex justify-center pb-4">
+        {confirmDelete ? (
+          <div className="flex items-center gap-3">
+            <span className="text-parchment-dim">Retirer définitivement ce livre ?</span>
+            <button
+              onClick={async () => { await remove(book.id); router.push("/"); }}
+              className="rounded-full bg-leather px-4 py-1.5 text-parchment"
+            >
+              Oui, retirer
+            </button>
+            <button onClick={() => setConfirmDelete(false)} className="text-parchment-mute">Annuler</button>
+          </div>
+        ) : (
+          <button onClick={() => setConfirmDelete(true)} className="flex items-center gap-2 text-sm text-parchment-mute hover:text-leather-light">
+            <Trash2 size={15} /> Retirer de la bibliothèque
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | null) => void }) {
+  const [review, setReview] = useState(initial);
+  return (
+    <textarea
+      value={review}
+      onChange={(e) => setReview(e.target.value)}
+      onBlur={() => review !== initial && onSave(review.trim() || null)}
+      rows={4}
+      placeholder="Ce que j'en ai pensé, une citation à retenir…"
+      className="field resize-y leading-relaxed"
+    />
+  );
+}

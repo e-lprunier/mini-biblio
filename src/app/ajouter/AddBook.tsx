@@ -1,0 +1,253 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Check, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
+import { useLibrary } from "@/lib/library";
+import { lookupIsbn, searchBooks } from "@/lib/lookup";
+import { cleanIsbn, findMatch } from "@/lib/normalize";
+import { statusLabel, type BookCandidate, type Status } from "@/lib/types";
+import { Scanner } from "@/components/Scanner";
+import { BookCover } from "@/components/BookCover";
+import { StatusPicker } from "@/components/StatusPicker";
+
+type Mode = "scan" | "search" | "photo";
+
+export function AddBook() {
+  const params = useSearchParams();
+  const [mode, setMode] = useState<Mode>(params.get("mode") === "search" ? "search" : "scan");
+  const [candidate, setCandidate] = useState<BookCandidate | null>(null);
+  const [notFound, setNotFound] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function onIsbn(isbn: string) {
+    setLoading(true);
+    setNotFound(null);
+    const c = await lookupIsbn(isbn);
+    setLoading(false);
+    if (c) setCandidate(c);
+    else setNotFound(isbn);
+  }
+
+  if (candidate) return <Preview candidate={candidate} onBack={() => setCandidate(null)} />;
+
+  return (
+    <div className="rise mx-auto max-w-xl space-y-5">
+      <h1 className="gilt text-4xl">Ajouter un livre</h1>
+
+      <div className="grid grid-cols-3 gap-1 rounded-full border border-brass/25 p-1">
+        {([
+          ["scan", "Scanner", ScanBarcode],
+          ["search", "Rechercher", Search],
+          ["photo", "Photo", Camera],
+        ] as const).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            onClick={() => id !== "photo" && setMode(id)}
+            disabled={id === "photo"}
+            className={`relative flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
+              mode === id ? "bg-leather text-parchment ring-1 ring-brass/40" : "text-parchment-dim"
+            } disabled:cursor-not-allowed disabled:opacity-45`}
+          >
+            <Icon size={17} /> {label}
+            {id === "photo" && (
+              <span className="absolute -top-2 right-1 rounded-full bg-brass px-1.5 text-[0.6rem] font-semibold uppercase tracking-wide text-ink">
+                bientôt
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {mode === "scan" && (
+        <div className="space-y-4">
+          <Scanner onIsbn={onIsbn} paused={loading} />
+          {loading && (
+            <p className="flex items-center justify-center gap-2 text-parchment-dim"><Loader2 className="animate-spin" size={18} /> Recherche du livre…</p>
+          )}
+          {notFound && (
+            <div className="panel p-4 text-center">
+              <p>Aucun livre trouvé pour l&apos;ISBN <b className="text-brass-light">{notFound}</b>.</p>
+              <button onClick={() => { setNotFound(null); setMode("search"); }} className="mt-2 text-brass underline underline-offset-4">
+                Le chercher par son titre
+              </button>
+            </div>
+          )}
+          <IsbnInput onSubmit={onIsbn} />
+          <p className="text-center text-sm italic text-parchment-mute">Vise le code-barres au dos du livre (ISBN commençant par 978 ou 979).</p>
+        </div>
+      )}
+
+      {mode === "search" && <SearchPanel onPick={setCandidate} />}
+    </div>
+  );
+}
+
+function IsbnInput({ onSubmit }: { onSubmit: (isbn: string) => void }) {
+  const [v, setV] = useState("");
+  const isbn = cleanIsbn(v);
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (isbn) onSubmit(isbn);
+      }}
+    >
+      <input value={v} onChange={(e) => setV(e.target.value)} inputMode="numeric" placeholder="…ou tape l'ISBN" className="field" />
+      <button disabled={!isbn} className="btn-brass px-5 disabled:opacity-40">OK</button>
+    </form>
+  );
+}
+
+function SearchPanel({ onPick }: { onPick: (c: BookCandidate) => void }) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<BookCandidate[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [manual, setManual] = useState(false);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const id = ++seq.current;
+    if (q.trim().length < 3) return;
+    const t = setTimeout(async () => {
+      const r = await searchBooks(q);
+      if (id === seq.current) {
+        setResults(r);
+        setLoading(false);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  if (manual) return <ManualForm initialTitle={q} onDone={onPick} />;
+
+  return (
+    <div className="space-y-3">
+      <label className="relative block">
+        <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-parchment-mute" />
+        <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setLoading(e.target.value.trim().length >= 3); }} placeholder="Titre, auteur ou ISBN" className="field !pl-10 text-lg" />
+        {loading && <Loader2 size={18} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-brass" />}
+      </label>
+
+      <ul className="space-y-2">
+        {(q.trim().length < 3 ? [] : results).map((r, i) => (
+          <li key={`${r.isbn}-${i}`}>
+            <button onClick={() => onPick(r)} className="panel flex w-full gap-3 p-2.5 text-left hover:border-brass/50">
+              <BookCover book={r} className="w-12 shrink-0" />
+              <span className="min-w-0 py-0.5">
+                <span className="block leading-tight text-parchment line-clamp-2">{r.title}</span>
+                <span className="block text-sm italic text-parchment-mute line-clamp-1">
+                  {r.author}
+                  {r.publishedYear ? ` · ${r.publishedYear}` : ""}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <button onClick={() => setManual(true)} className="flex w-full items-center justify-center gap-2 py-3 text-brass hover:text-brass-light">
+        <PenLine size={16} /> Introuvable ? L&apos;ajouter à la main
+      </button>
+    </div>
+  );
+}
+
+function ManualForm({ initialTitle, onDone }: { initialTitle: string; onDone: (c: BookCandidate) => void }) {
+  const [title, setTitle] = useState(initialTitle);
+  const [author, setAuthor] = useState("");
+  return (
+    <form
+      className="panel space-y-3 p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!title.trim()) return;
+        onDone({ isbn: null, title: title.trim(), author: author.trim(), categories: [], summary: null, coverUrl: null, publisher: null, publishedYear: null, pageCount: null });
+      }}
+    >
+      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Titre" className="field" required />
+      <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Auteur" className="field" />
+      <button className="btn-brass w-full py-2.5">Continuer</button>
+    </form>
+  );
+}
+
+function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () => void }) {
+  const { books, add, setStatus } = useLibrary();
+  const router = useRouter();
+  const match = findMatch(candidate, books);
+  const [status, setSt] = useState<Status>("wishlist");
+  const [owned, setOwned] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  function pick(s: Status) {
+    setSt(s);
+    setOwned(s !== "wishlist");
+  }
+
+  async function save() {
+    setSaving(true);
+    const book = await add({ ...candidate, status, owned });
+    router.push(`/livre/${book.id}`);
+  }
+
+  return (
+    <div className="rise mx-auto max-w-xl space-y-5">
+      <button onClick={onBack} className="text-sm text-brass">← Autre livre</button>
+
+      <div className="flex gap-4">
+        <BookCover book={candidate} className="w-28 shrink-0 sm:w-36" />
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl leading-tight text-parchment">{candidate.title}</h1>
+          <p className="mt-1 italic text-parchment-dim">{candidate.author}</p>
+          <p className="mt-2 text-sm text-parchment-mute">
+            {[candidate.publisher, candidate.publishedYear, candidate.pageCount && `${candidate.pageCount} p.`].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+      </div>
+
+      {match ? (
+        <div className="panel space-y-3 border-bottle-light/60 bg-bottle/40 p-4">
+          <p className="flex items-start gap-2 text-lg">
+            <Check className="mt-1 shrink-0 text-brass-light" size={20} />
+            <span>
+              {match.kind === "exact" ? "Tu l'as déjà" : "Tu as déjà une autre édition de ce livre"}
+              {" — "}
+              <b className="text-brass-light">{statusLabel(match.book.status)}</b>
+              {match.book.owned ? ", dans ta bibliothèque." : "."}
+            </span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {match.book.status === "wishlist" && (
+              <button
+                onClick={async () => { await setStatus(match.book, "pile"); router.push(`/livre/${match.book.id}`); }}
+                className="btn-brass px-4 py-2"
+              >
+                Je l&apos;achète → Dans ma pile
+              </button>
+            )}
+            <Link href={`/livre/${match.book.id}`} className="btn-ghost px-4 py-2">Voir la fiche</Link>
+          </div>
+        </div>
+      ) : (
+        <div className="panel space-y-4 p-4">
+          <div>
+            <p className="smallcaps mb-2 text-brass">Où le ranger ?</p>
+            <StatusPicker value={status} onChange={pick} />
+          </div>
+          <label className="flex items-center gap-3 text-parchment-dim">
+            <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} className="h-5 w-5 accent-[#c9a45c]" />
+            Je le possède
+          </label>
+          <button onClick={save} disabled={saving} className="btn-brass w-full py-3 text-lg disabled:opacity-60">
+            {saving ? "Rangement…" : "Ajouter à ma bibliothèque"}
+          </button>
+        </div>
+      )}
+
+      {candidate.summary && <p className="leading-relaxed text-parchment-dim line-clamp-6">{candidate.summary}</p>}
+    </div>
+  );
+}

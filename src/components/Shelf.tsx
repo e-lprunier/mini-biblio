@@ -1,0 +1,57 @@
+"use client";
+
+import Link from "next/link";
+import type { Book } from "@/lib/types";
+
+const LEATHERS = ["#7a2328", "#23412f", "#1e2d45", "#5b3a22", "#8a6220", "#4a1e2e", "#2f3b2a", "#6b2f1e"];
+
+function hash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+export function spineColor(title: string) {
+  return LEATHERS[hash(title) % LEATHERS.length];
+}
+
+/** Bibliothèque vue en étagère : chaque livre est une tranche de reliure. */
+export function Shelf({ books }: { books: Book[] }) {
+  return (
+    <div className="shelf">
+      {books.map((b) => {
+        const h = hash(b.id + b.title);
+        const height = 150 + (h % 40); // 150 → 189 px
+        const pages = b.pageCount ?? 180 + (h % 220);
+        const width = Math.max(30, Math.min(54, 22 + pages / 14));
+        const tilt = h % 11 === 0 ? -3 : 0;
+        return (
+          <div key={b.id} className="shelf-slot" style={{ marginRight: tilt ? 6 : 1 }}>
+            <Link
+              href={`/livre/${b.id}`}
+              title={`${b.title} — ${b.author}`}
+              className="spine relative flex items-center justify-center overflow-hidden px-1"
+              style={{
+                height,
+                width,
+                background: `linear-gradient(90deg, rgba(0,0,0,.25), rgba(255,255,255,.06) 35%, rgba(0,0,0,.2)), ${spineColor(b.title)}`,
+                rotate: `${tilt}deg`,
+              }}
+            >
+              <span className="bands absolute inset-0" />
+              <span
+                className={`gilt max-h-[80%] font-semibold ${width >= 38 && b.title.length > 18 ? "line-clamp-2 text-[0.78rem] leading-[1.05]" : "line-clamp-1 text-[0.9rem] leading-none"}`}
+                style={{ transform: "rotate(180deg)" }}
+              >
+                {b.title}
+              </span>
+              {b.status === "en_cours" && (
+                <span className="absolute top-0 left-1/2 h-8 w-[6px] -translate-x-1/2 bg-leather-light shadow" aria-label="En cours" />
+              )}
+            </Link>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

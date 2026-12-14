@@ -1,0 +1,50 @@
+export type Status = "wishlist" | "pile" | "en_cours" | "lu" | "abandonne";
+
+export const STATUSES: { id: Status; label: string; short: string }[] = [
+  { id: "wishlist", label: "Wishlist", short: "Wishlist" },
+  { id: "pile", label: "Dans ma pile", short: "Ma pile" },
+  { id: "en_cours", label: "En cours", short: "En cours" },
+  { id: "lu", label: "Lu", short: "Lus" },
+  { id: "abandonne", label: "Abandonné", short: "Abandonnés" },
+];
+
+export const statusLabel = (s: Status) =>
+  STATUSES.find((x) => x.id === s)?.label ?? s;
+
+export interface Book {
+  id: string;
+  isbn: string | null;
+  title: string;
+  author: string;
+  categories: string[];
+  summary: string | null;
+  coverUrl: string | null;
+  publisher: string | null;
+  publishedYear: number | null;
+  pageCount: number | null;
+  status: Status;
+  owned: boolean;
+  rating: number | null; // 0.5 → 5, par demi-points
+  review: string | null;
+  startedAt: string | null; // YYYY-MM-DD
+  finishedAt: string | null;
+  createdAt: string; // ISO
+  updatedAt: string;
+}
+
+/** Infos récupérées depuis Google Books / Open Library, avant ajout. */
+export type BookCandidate = Pick<
+  Book,
+  | "isbn"
+  | "title"
+  | "author"
+  | "categories"
+  | "summary"
+  | "coverUrl"
+  | "publisher"
+  | "publishedYear"
+  | "pageCount"
+>;
+
+export type NewBook = BookCandidate &
+  Partial<Pick<Book, "status" | "owned" | "rating" | "review" | "startedAt" | "finishedAt" | "createdAt">>;
