@@ -83,6 +83,11 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
                     themes[c] += w
     queries += [f'subject:"{c}"' for c, _ in themes.most_common(4)]
 
+    # 3) repli : peu de résumés et de thèmes → on part des auteurs préférés
+    if len(queries) < 3:
+        authors = [b["author"].split(",")[0].strip() for b in favorites if b["author"]]
+        queries += [f'inauthor:"{a}"' for a in dict.fromkeys(authors)][:4]
+
     log.info("  requêtes : %s", queries)
     found: list[Candidate] = []
     for q in dict.fromkeys(queries):
