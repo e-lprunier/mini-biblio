@@ -37,6 +37,7 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 | Données & auth | Supabase (Postgres, Row Level Security, pgvector) |
 | Scan | ZXing (EAN-13) |
 | Métadonnées | Google Books API, Open Library |
+| Recommandations | Python · sentence-transformers · scikit-learn (TF-IDF) · NumPy · GitHub Actions |
 | Hébergement | Vercel |
 
 L'app fonctionne en deux modes :
@@ -58,8 +59,56 @@ npm run dev        # http://localhost:3000 (mode local)
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
 
+## 🧠 Moteur de recommandation « lectures proches »
+
+Un moteur de recommandation **par le contenu** : il lit les résumés des livres que j'ai aimés et cherche des livres qui *parlent de la même chose*, même d'auteurs que je ne connais pas. Code : [`recos/`](recos/) — Python, exécuté chaque nuit par GitHub Actions.
+
+```mermaid
+flowchart LR
+    A[Mes livres<br/>titre · thèmes · résumé · note] -->|sentence-transformers| B[Embeddings 384-d<br/>pgvector]
+    B --> C[Profil de goût<br/>moyenne pondérée par la note]
+    A -->|TF-IDF sur les résumés| D[Mots-clés distinctifs<br/>+ thèmes favoris]
+    D -->|Google Books API| E[Candidats<br/>FR, avec résumé]
+    E -->|filtres| F[Pas déjà lu · pas d'autre édition<br/>pas « écarté »]
+    F -->|embeddings| G[Similarité cosinus<br/>avec le profil]
+    C --> G
+    G -->|MMR| H[Top 20 diversifié<br/>« Proche de Le Prince »]
+    H --> I[(Supabase<br/>recommendations)]
+    I --> J[Flux façon TikTok<br/>dans l'app]
+```
+
+### Méthode
+
+1. **Représentation des livres** — chaque livre (titre, auteur, thèmes, résumé) est encodé par [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2), un modèle *sentence-transformers* multilingue (les résumés sont en français) qui produit des vecteurs de 384 dimensions, stockés dans Postgres via **pgvector**.
+2. **Profil de goût** — moyenne des embeddings pondérée par la note :
+   $$\vec p = \frac{\sum_i w_i \, \vec e_i}{\lVert \sum_i w_i \, \vec e_i \rVert}, \qquad w_i = \text{note}_i - 2{,}5$$
+   Un 5★ pèse +2,5 ; un 1★ pèse −1,5 et **éloigne** le profil de ce type de livre. Sans note : lu +0,5, envie +0,3, abandonné −0,5.
+3. **Génération de candidats** — on ne peut pas comparer le profil à tous les livres du monde : on interroge Google Books avec les **3 termes les plus distinctifs (TF-IDF)** du résumé de chacun des 8 livres préférés, plus les thèmes favoris. Seuls les livres en français et avec un résumé sont gardés.
+4. **Filtres** — exclusion des livres déjà dans la bibliothèque (ISBN, titre + auteur), de leurs autres éditions et traductions, et des suggestions écartées (« Pas pour moi »).
+5. **Classement diversifié (MMR)** — similarité cosinus avec le profil, puis *Maximal Marginal Relevance* pour éviter dix livres sur le même sujet :
+   $$\text{MMR}(c) = \lambda \cdot \cos(\vec c, \vec p) - (1-\lambda) \cdot \max_{s \in S} \cos(\vec c, \vec s), \quad \lambda = 0{,}75$$
+6. **Explicabilité** — chaque suggestion affiche le livre apprécié dont elle est la plus proche (« Proche de *Le Prince* »).
+
+### Évaluation
+
+Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py)) : pour chaque livre noté ≥ 4★, on le retire, on recalcule le profil avec les autres, puis on le mélange à 99 livres « distracteurs » et on regarde à quel rang il revient.
+
+<!-- EVAL:START -->
+| Métrique | Moteur | Aléatoire |
+|---|---|---|
+| Hit Rate@10 | *calculé au premier lancement* | 0,10 |
+| Rang médian (sur 100) | — | 50 |
+| MRR | — | ≈ 0,05 |
+<!-- EVAL:END -->
+
+### Pistes d'amélioration
+
+- Filtrage collaboratif hybride quand il y aura assez de lecteurs (« ceux qui ont aimé X ont aimé Y »).
+- Recherche des candidats directement par similarité vectorielle dans un catalogue pré-indexé (index HNSW de pgvector).
+- Ré-ordonnancement par un LLM pour des explications en langage naturel.
+
 ## Feuille de route
 
 - [x] **V1** : ajout (scan, recherche), statuts, « déjà possédé », liens d'achat, import, design, PWA
-- [ ] **V2** : recommandations (auteurs et thèmes, puis similarité des résumés par embeddings) — voir [`recos/`](recos/)
+- [x] **V2** : comptes, profils public/privé, recommandations par auteurs et thèmes, puis par similarité des résumés (embeddings) — voir [`recos/`](recos/)
 - [ ] **Ouverture au public** : ajout par photo de couverture et recommandations via LLM, avec quotas par utilisateur

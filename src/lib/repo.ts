@@ -77,6 +77,9 @@ export class LocalRepo implements BookRepo {
 
 /* ---------- Mode cloud (Supabase) ---------- */
 
+/** Toutes les colonnes sauf `embedding` (384 nombres par livre, inutile côté app). */
+export const BOOK_COLUMNS = "id,user_id,isbn,title,author,categories,summary,cover_url,publisher,published_year,page_count,status,owned,rating,review,started_at,finished_at,created_at,updated_at";
+
 export type Row = {
   id: string;
   isbn: string | null;
@@ -136,7 +139,7 @@ export class SupabaseRepo implements BookRepo {
   async list() {
     const { data, error } = await supabase()
       .from("books")
-      .select("*")
+      .select(BOOK_COLUMNS)
       .order("created_at", { ascending: false });
     if (error) throw error;
     return (data as Row[]).map(fromRow);
@@ -145,16 +148,19 @@ export class SupabaseRepo implements BookRepo {
     const draft = build(b, "");
     const { id: _id, updatedAt: _u, ...rest } = draft;
     void _id; void _u;
-    const { data, error } = await supabase().from("books").insert(toRow(rest)).select().single();
+    const { data, error } = await supabase().from("books").insert(toRow(rest)).select(BOOK_COLUMNS).single();
     if (error) throw error;
     return fromRow(data as Row);
   }
   async update(id: string, patch: Partial<Book>) {
+    const row: Record<string, unknown> = toRow(patch);
+    // Le contenu change : l'embedding devient obsolète, le moteur de recos le recalculera.
+    if ("summary" in patch || "title" in patch || "categories" in patch) row.embedding = null;
     const { data, error } = await supabase()
       .from("books")
-      .update(toRow(patch))
+      .update(row)
       .eq("id", id)
-      .select()
+      .select(BOOK_COLUMNS)
       .single();
     if (error) throw error;
     return fromRow(data as Row);

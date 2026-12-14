@@ -1,8 +1,26 @@
-# Recommandations (V2)
+# Moteur de recommandations « lectures proches »
 
-Module Python prévu pour la V2 :
+Voir la section **🧠 Moteur de recommandation** du [README principal](../README.md) pour la méthode et l'évaluation.
 
-1. **Niveau 1** : mêmes auteurs et mêmes catégories que les livres notés 4★ et plus.
-2. **Niveau 2** : embeddings des résumés (`paraphrase-multilingual-MiniLM-L12-v2`, 384 dimensions) stockés dans la colonne `books.embedding` (pgvector). On calcule un profil de lecture (moyenne des vecteurs pondérée par la note), puis on classe des livres candidats récupérés via Google Books / Open Library par similarité cosinus, en excluant ceux déjà dans la bibliothèque.
+```bash
+cd recos
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
 
-Plus tard : recommandations via un LLM (API Claude), avec quotas par utilisateur.
+export SUPABASE_URL=https://xxxx.supabase.co
+export SUPABASE_SERVICE_ROLE_KEY=...      # Supabase → Project Settings → API Keys (secret, ne jamais committer)
+export GOOGLE_BOOKS_API_KEY=...
+
+python -m minibiblio_recos.run --dry-run   # calcule et affiche, sans écrire
+python -m minibiblio_recos.run             # écrit dans la table `recommendations`
+python -m minibiblio_recos.evaluate        # évaluation leave-one-out → eval-results.json
+```
+
+| Fichier | Rôle |
+|---|---|
+| `text.py` | normalisation, clés de dédoublonnage (identiques à l'app), texte à vectoriser |
+| `candidates.py` | mots-clés TF-IDF, requêtes Google Books, filtres langue / résumé |
+| `engine.py` | poids des notes, profil de goût, classement MMR |
+| `run.py` | pipeline complet (lancé chaque nuit par `.github/workflows/recos.yml`) |
+| `evaluate.py` | validation leave-one-out : Hit Rate@10, rang médian, MRR |
+| `../tests/test_recos.py` | tests avec un faux modèle d'embeddings (sans réseau) |

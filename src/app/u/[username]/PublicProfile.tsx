@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import { useLibrary, fromProfileRow } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
-import { fromRow, type Row } from "@/lib/repo";
+import { BOOK_COLUMNS, fromRow, type Row } from "@/lib/repo";
 import type { Book, Profile } from "@/lib/types";
 import { Avatar } from "@/components/Avatar";
 import { Stats } from "@/components/Stats";
@@ -29,7 +29,7 @@ export function PublicProfile() {
       const profile = fromProfileRow(p);
       const mine = session?.user.id === profile.id;
       if (!profile.isPublic && !mine) return setState({ status: "private", profile });
-      const { data: rows } = await sb.from("books").select("*").eq("user_id", profile.id).order("created_at", { ascending: false });
+      const { data: rows } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
       setState({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)) });
     })();
   }, [username, session?.user.id]);

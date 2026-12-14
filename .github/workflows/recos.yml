@@ -1,0 +1,64 @@
+name: Recommandations (embeddings)
+
+on:
+  schedule:
+    - cron: "23 3 * * *" # chaque nuit, 4h23 heure de Paris (hiver)
+  workflow_dispatch:      # lancement manuel depuis l'onglet Actions
+    inputs:
+      dry_run:
+        description: "Calculer sans écrire dans la base"
+        type: boolean
+        default: false
+
+concurrency:
+  group: recos
+  cancel-in-progress: false
+
+jobs:
+  recos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: recos
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+      HF_HOME: /home/runner/.cache/huggingface
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: recos/requirements.txt
+
+      - name: Cache du modèle d'embeddings
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/huggingface
+          key: hf-paraphrase-multilingual-MiniLM-L12-v2
+
+      - name: Dépendances (PyTorch CPU, plus léger)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pytest
+
+      - name: Tests
+        run: python -m pytest -q ../tests
+
+      - name: Calcul des recommandations
+        run: python -m minibiblio_recos.run ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Évaluation (leave-one-out)
+        continue-on-error: true
+        run: python -m minibiblio_recos.evaluate
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: recos/eval-results.json
+          if-no-files-found: ignore
