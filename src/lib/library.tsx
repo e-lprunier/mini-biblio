@@ -6,6 +6,7 @@ import type { Session } from "@supabase/supabase-js";
 import type { Book, NewBook, Profile, Status } from "./types";
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
+import { lookupIsbn } from "./lookup";
 
 interface LibraryCtx {
   ready: boolean;
@@ -32,6 +33,9 @@ type ProfileRow = { id: string; username: string; display_name: string; avatar_u
 export const fromProfileRow = (r: ProfileRow): Profile => ({
   id: r.id, username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url, bio: r.bio, isPublic: r.is_public,
 });
+
+/** Pas de couverture, ou seulement une couverture « peut-être » (Open Library par ISBN). */
+const weakCover = (url: string | null) => !url || url.includes("default=false");
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -123,6 +127,50 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     },
     [session],
   );
+
+  // Enrichissement silencieux : résumé, couverture et thèmes manquants (une tentative par livre)
+  useEffect(() => {
+    if (!ready || !books.length) return;
+    const KEY = "mini-biblio:enrichis";
+    let tried: string[] = [];
+    try {
+      tried = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    } catch {
+      /* stockage indisponible */
+    }
+    const todo = books.filter((b) => b.isbn && !tried.includes(b.id) && (!b.summary || weakCover(b.coverUrl) || !b.categories.length)).slice(0, 25);
+    if (!todo.length) return;
+    let cancelled = false;
+    (async () => {
+      for (const b of todo) {
+        if (cancelled) return;
+        tried.push(b.id);
+        const found = await lookupIsbn(b.isbn!);
+        if (!found) continue;
+        const patch: Partial<Book> = {};
+        if (!b.summary && found.summary) patch.summary = found.summary;
+        if (weakCover(b.coverUrl) && found.coverUrl && !weakCover(found.coverUrl)) patch.coverUrl = found.coverUrl;
+        if (!b.categories.length && found.categories.length) patch.categories = found.categories;
+        if (Object.keys(patch).length) {
+          try {
+            const saved = await repo.update(b.id, patch);
+            setBooks((xs) => xs.map((x) => (x.id === b.id ? saved : x)));
+          } catch {
+            /* on réessaiera une autre fois */
+          }
+        }
+      }
+      try {
+        localStorage.setItem(KEY, JSON.stringify(tried.slice(-2000)));
+      } catch {
+        /* stockage indisponible */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- une passe par chargement de la bibliothèque
+  }, [ready, books.length, repo]);
 
   const add = useCallback(
     async (b: NewBook) => {
