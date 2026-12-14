@@ -63,13 +63,16 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
     favorites = [b for w, b in weighted if w > 0][:8]
     queries: list[str] = []
 
-    # 1) mots-clés distinctifs des résumés des livres préférés
-    texts = [f'{b["title"]} {b["summary"] or ""}' for b in user_books]
-    kws = keywords(texts, top_k=3)
-    by_id = {b["id"]: k for b, k in zip(user_books, kws)}
+    # 1) mots-clés distinctifs des résumés des livres préférés (TF-IDF calculé sur toute la bibliothèque).
+    #    Le titre est exclu : il donnerait des requêtes qui ramènent… le même titre.
+    with_summary = [b for b in user_books if b["summary"] and len(b["summary"]) >= 150]
+    kws = keywords([b["summary"] for b in with_summary], top_k=3)
+    by_id = {b["id"]: k for b, k in zip(with_summary, kws)}
     for b in favorites:
-        if by_id.get(b["id"]):
-            queries.append(" ".join(by_id[b["id"]]))
+        title_words = set(normalize(b["title"]).split())
+        terms = [t for t in by_id.get(b["id"], []) if t not in title_words]
+        if len(terms) >= 2:
+            queries.append(" ".join(terms))
 
     # 2) thèmes favoris
     themes: Counter[str] = Counter()

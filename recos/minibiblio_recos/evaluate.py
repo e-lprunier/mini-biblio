@@ -37,21 +37,24 @@ def leave_one_out(books_by_user: dict[str, list[dict]], distractors: np.ndarray,
                 if b is not held and book_weight(b["status"], b["rating"]) != 0
             ]
             prof = profile(rest)
-            if prof is None or len(distractors) < n_distractors:
+            if prof is None or len(distractors) < 20:
                 continue
-            pool = distractors[rng.sample(range(len(distractors)), n_distractors)]
+            n = min(n_distractors, len(distractors))
+            pool = distractors[rng.sample(range(len(distractors)), n)]
             scores = np.concatenate([[held["embedding"] @ prof], pool @ prof])
             ranks.append(int((scores > scores[0]).sum()) + 1)
     if not ranks:
         return None
     r = np.array(ranks)
+    n = min(n_distractors, len(distractors))
     return {
         "n": len(r),
         "hit_rate@10": round(float((r <= 10).mean()), 3),
         "median_rank": float(np.median(r)),
         "mrr": round(float((1 / r).mean()), 3),
-        "random_hit_rate@10": round(10 / (n_distractors + 1), 3),
-        "pool_size": n_distractors + 1,
+        "random_hit_rate@10": round(10 / (n + 1), 3),
+        "random_median_rank": (n + 2) / 2,
+        "pool_size": n + 1,
     }
 
 
@@ -67,11 +70,16 @@ def main() -> None:
     # Distracteurs : les candidats déjà vectorisés par le moteur (livres que les lecteurs n'ont pas)
     from .run import Embedder  # import tardif : charge le modèle
     rows = sb.select("recommendations", "title,author,summary,categories")
-    if len(rows) < 100:
-        from .candidates import GoogleBooks
-        gb = GoogleBooks()
-        for q in ["roman", "essai politique", "histoire", "philosophie", "biographie", "économie", "thriller", "science"]:
-            rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories} for c in gb.search(q, 40)]
+    # Distracteurs variés : des livres « au hasard » de genres très différents
+    from .candidates import GoogleBooks
+    gb = GoogleBooks()
+    for q in ["roman", "essai politique", "histoire de france", "philosophie", "biographie", "économie", "thriller",
+              "science", "cuisine", "voyage", "roman policier", "bande dessinée", "développement personnel", "poésie",
+              "art", "sport", "jeunesse", "fantasy", "psychologie", "géopolitique"]:
+        rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories} for c in gb.search(q, 40)]
+    seen = set()
+    rows = [r for r in rows if not (r["title"] in seen or seen.add(r["title"]))]
+    log.info("Distracteurs : %d livres", len(rows))
     from .text import book_text
     emb = Embedder()
     distractors = emb.encode([book_text(r["title"], r["author"], r["categories"], r["summary"]) for r in rows])
