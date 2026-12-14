@@ -25,7 +25,8 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 - **Se procurer un livre de la Wishlist** : liens Fnac et Amazon, et [Paris Librairies](https://www.parislibrairies.fr) pour trouver une librairie qui l'a en stock.
 - **Deux vues** : étagère (tranches de reliures) ou grille de couvertures. Recherche dans la bibliothèque.
 - **Statistiques** : livres lus dans l'année, note moyenne, pages lues.
-- **Import de l'ancienne version** (fichier `books.json`), avec enrichissement automatique.
+- **Comptes** (e-mail ou Google), bibliothèque synchronisée, **profil public ou privé** avec une page partageable `/u/pseudo`.
+- **Recommandations** : livres des auteurs et thèmes que tu as le mieux notés.
 - **App installable** (PWA) : « Ajouter à l'écran d'accueil » sur iPhone et Android.
 
 ## Stack
@@ -49,12 +50,13 @@ npm install
 npm run dev        # http://localhost:3000 (mode local)
 ```
 
-### Activer Supabase (synchronisation et comptes)
+### Activer Supabase (comptes, synchronisation, profils publics)
 
-1. Créer un projet sur [supabase.com](https://supabase.com).
-2. *SQL Editor* → exécuter `supabase/migrations/0001_init.sql`.
-3. Copier `.env.example` en `.env.local` et renseigner l'URL et la clé `anon` (*Project Settings → API*).
-4. Sur Vercel, ajouter les deux mêmes variables d'environnement.
+1. Vercel → projet → *Storage* → **Supabase** (intégration) : crée la base et renseigne `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+2. Supabase → *SQL Editor* → exécuter `supabase/migrations/0001_init.sql`.
+3. Supabase → *Authentication → URL Configuration* : Site URL = l'URL de l'app, Redirect URL = `https://<app>/**`.
+4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
+5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
 
 ## Feuille de route
 
