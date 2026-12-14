@@ -59,9 +59,13 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 24
 
   const authorQueries = authors.map(async (a) => {
     const res = g ? await google(`inauthor:"${a.label}"`, 20, "fr") : await search(a.label, 15);
-    const ln = lastWord(a.label);
+    // Tous les mots du nom doivent y être : « Jack Beaumont » ≠ « Jacques Beaumont »
+    const nameWords = normalize(a.label).split(" ").filter((w) => w.length > 1);
     return res
-      .filter((c) => normalize(c.author).includes(ln))
+      .filter((c) => {
+        const ca = normalize(c.author);
+        return nameWords.every((w) => ca.includes(w));
+      })
       .map((c, i) => ({ c, score: a.weight * (1 - i * 0.03), reason: `Du même auteur que « ${a.from} »`, source: "auteur" as const }));
   });
   const themeQueries = themes.map(async (t) => {
@@ -90,7 +94,7 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 24
     // petit bonus aux fiches complètes : plus agréables à parcourir
     const s = score + (c.coverUrl && !c.coverUrl.includes("default=false") ? 0.15 : 0) + (c.summary ? 0.15 : 0);
     // on regroupe aussi les éditions d'un même livre
-    const titleKey = `${normalize(c.title).slice(0, 40)}|${lastWord(c.author)}`;
+    const titleKey = `${normalize(c.title.split(/\s[—–-]\s|\s:\s/)[0]).slice(0, 40)}|${lastWord(c.author)}`;
     const existing = best.get(titleKey);
     if (!existing || existing.score < s) best.set(titleKey, { ...c, key, score: s, reason, source });
     else existing.score += 0.2; // trouvé par plusieurs chemins : signal plus fort
