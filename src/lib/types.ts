@@ -46,6 +46,9 @@ export type BookCandidate = Pick<
   | "pageCount"
 >;
 
+/** Langue de l'édition (code ISO, ex. « fr »), quand la source la fournit. */
+export type WithLanguage = { language?: string | null };
+
 export type NewBook = BookCandidate &
   Partial<Pick<Book, "status" | "owned" | "rating" | "review" | "startedAt" | "finishedAt" | "createdAt">>;
 
@@ -58,7 +61,7 @@ export interface Profile {
   isPublic: boolean;
 }
 
-export interface Recommendation extends BookCandidate {
+export interface Recommendation extends BookCandidate, WithLanguage {
   key: string;
   score: number;
   reason: string;

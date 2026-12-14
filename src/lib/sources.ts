@@ -1,5 +1,5 @@
 import "server-only";
-import type { BookCandidate } from "./types";
+import type { BookCandidate, WithLanguage } from "./types";
 import { cleanIsbn, normalize } from "./normalize";
 
 /* Recherche de métadonnées côté serveur, en combinant trois sources :
@@ -28,7 +28,7 @@ const empty = (): BookCandidate => ({
 interface GBVolume {
   volumeInfo?: {
     title?: string; subtitle?: string; authors?: string[]; publisher?: string;
-    publishedDate?: string; description?: string; categories?: string[]; pageCount?: number;
+    publishedDate?: string; description?: string; categories?: string[]; pageCount?: number; language?: string;
     industryIdentifiers?: { type: string; identifier: string }[];
     imageLinks?: { thumbnail?: string; smallThumbnail?: string };
   };
@@ -36,7 +36,7 @@ interface GBVolume {
 
 const stripHtml = (s?: string) => (s ? s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : null);
 
-function fromGoogle(item: GBVolume): BookCandidate | null {
+function fromGoogle(item: GBVolume): (BookCandidate & WithLanguage) | null {
   const v = item.volumeInfo;
   if (!v?.title) return null;
   const ids = v.industryIdentifiers ?? [];
@@ -52,17 +52,19 @@ function fromGoogle(item: GBVolume): BookCandidate | null {
     publisher: v.publisher ?? null,
     publishedYear: Number.isFinite(year) ? year : null,
     pageCount: v.pageCount ?? null,
+    language: v.language ?? null,
   };
 }
 
 export const hasGoogleKey = () => Boolean(process.env.GOOGLE_BOOKS_API_KEY);
 
-export async function google(q: string, max: number, lang?: string): Promise<BookCandidate[]> {
+export async function google(q: string, max: number, lang?: string): Promise<(BookCandidate & WithLanguage)[]> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   if (!key) return [];
   const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${lang ? `&langRestrict=${lang}` : ""}&key=${key}`);
   const data = (await r?.json().catch(() => null)) as { items?: GBVolume[] } | null;
-  return (data?.items ?? []).map(fromGoogle).filter((b): b is BookCandidate => !!b);
+  const out = (data?.items ?? []).map(fromGoogle).filter((b): b is BookCandidate & WithLanguage => !!b);
+  return lang ? out.filter((b) => !b.language || b.language === lang) : out;
 }
 
 /* ───────── BnF (SRU, Dublin Core) ───────── */
