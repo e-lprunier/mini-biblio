@@ -357,24 +357,68 @@ body {
   color: #d8bf86;
 }
 
-/* Livre en cours, posé à plat sur la table de la photo */
-.room-tablebook {
+/* ── Livres posés sur la table, en volume ──
+   Un plan invisible épouse le plateau de la table ; les livres y sont posés en 3D
+   (couverture, tranche des pages, dos), empilés avec translateZ. */
+.table-plane {
   position: absolute;
-  width: 13%;
-  aspect-ratio: 2 / 3;
-  transform: perspective(140px) rotateX(62deg) rotateZ(var(--rot, -8deg));
+  /* angle mesuré sur la photo (livre rouge posé sur la table) : ~69° */
+  transform: perspective(1400px) rotateX(69deg);
   transform-origin: 50% 100%;
-  box-shadow: 0 6px 8px rgba(0, 0, 0, 0.75);
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.book3d {
+  --t: 8px;                       /* épaisseur */
+  position: absolute;
+  aspect-ratio: 2 / 3;
+  transform-style: preserve-3d;
+  transform: translateZ(var(--z, 0px)) rotateZ(var(--rot, 0deg));
+  transition: transform 0.3s cubic-bezier(.3, .7, .2, 1);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.book3d:hover { transform: translateZ(calc(var(--z, 0px) + 6px)) rotateZ(var(--rot, 0deg)); }
+.book3d > * { position: absolute; backface-visibility: hidden; }
+.book3d .cover {
+  inset: 0;
+  transform: translateZ(var(--t));
   border-radius: 1px 3px 3px 1px;
-  transition: transform 0.25s;
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
 }
-.room-tablebook:hover { transform: perspective(140px) rotateX(54deg) rotateZ(var(--rot, -8deg)) translateY(-3px); }
-/* Pile de livres en cours : chaque livre est un peu plus haut et légèrement décalé */
-.room-tablebook.stacked {
-  transform: perspective(140px) rotateX(62deg) rotateZ(var(--rot, 6deg)) translateY(var(--lift, 0));
-  box-shadow: 0 2px 0 #e9dcc0, 0 3px 0 #b9a985, 0 6px 8px rgba(0, 0, 0, 0.75); /* tranche de pages */
+.book3d .cover::after { /* lumière de la lampe + usure */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 90% 70% at var(--lx, 30%) 0%, rgba(255, 214, 150, 0.32), transparent 60%),
+    linear-gradient(180deg, transparent 55%, rgba(0, 0, 0, 0.35)),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.35), transparent 8%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
-.room-tablebook.stacked:hover { transform: perspective(140px) rotateX(56deg) rotateZ(var(--rot, 6deg)) translateY(calc(var(--lift, 0) - 4px)); }
+.book3d .front { /* tranche des pages, côté lecteur, entre les deux plats */
+  left: 1px;
+  right: 3px;
+  top: 100%;
+  height: var(--t);
+  transform-origin: 50% 0;
+  transform: rotateX(90deg);
+  backface-visibility: visible;
+  /* pages vieillies, dans la lumière chaude de la lampe (plus sombres vers la table) */
+  background:
+    linear-gradient(180deg, rgba(255, 220, 160, 0.12), rgba(40, 25, 10, 0.45)),
+    repeating-linear-gradient(180deg, #d9c9a2 0 1px, #b5a37c 1px 2px);
+  box-shadow: inset 0 0 3px rgba(60, 40, 15, 0.7);
+}
+.book3d .shadow { /* ombre portée sur le bois */
+  inset: 6% -4% -10% 4%;
+  background: rgba(0, 0, 0, 0.7);
+  filter: blur(6px);
+  transform: translateZ(-1px);
+  border-radius: 6px;
+}
 
 /* Gros plan sur une bibliothèque */
 .closeup {

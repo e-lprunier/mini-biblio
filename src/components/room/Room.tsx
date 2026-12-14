@@ -15,7 +15,7 @@ type Picked = { book: Book; rect: DOMRect };
 const SPOTS = {
   left: { left: 0, top: 4, width: 33, height: 67 },   // bibliothèque de gauche : Wishlist
   right: { left: 69, top: 4, width: 31, height: 67 }, // bibliothèque de droite : mes livres
-  table: { left: 26, top: 66, width: 47, height: 10 }, // plateau de la table basse
+  table: { left: 25, top: 67.6, width: 48, height: 3.7 }, // plateau de la table basse (mesuré)
   lamp: { x: 49, y: 60 },                              // abat-jour
 };
 
@@ -133,28 +133,50 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
             </button>
           ))}
 
-          {/* Lecture en cours : le premier livre à plat, les suivants en pile à côté */}
-          {reading.slice(0, 5).map((b, i) => {
-            const stacked = i > 0;
-            return (
-              <button
-                key={b.id}
-                aria-label={`En cours : ${b.title}`}
-                className={`room-tablebook ${stacked ? "stacked" : ""}`}
-                style={{
-                  left: `${stacked ? 55 - (i - 1) * 1.4 : 36}%`,
-                  top: `${SPOTS.table.top - 6}%`,
-                  zIndex: i,
-                  ["--rot" as string]: stacked ? `${[0, 7, 2, 9, 4][i]}deg` : "-7deg",
-                  ["--lift" as string]: `${-(i - 1) * 16}%`,
-                  background: b.coverUrl ? `center/cover url("${b.coverUrl}"), ${spineColor(b.title)}` : spineColor(b.title),
-                }}
-                onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
-              />
-            );
-          })}
+          {/* Lecture en cours : livres en volume posés sur le plateau de la table */}
           {reading.length > 0 && (
-            <span className="room-label" style={{ left: `${SPOTS.table.left + SPOTS.table.width / 2}%`, top: `${SPOTS.table.top + 6}%` }}>
+            <div
+              className="table-plane"
+              style={{ left: "25%", width: "48%", top: "61.1%", height: "10.2%" }} /* plateau mesuré sur la photo : x 25–73 %, y 67,6–71,3 % */
+            >
+              {reading.slice(0, 5).map((b, i) => {
+                const pile = i > 0;
+                const color = spineColor(b.title);
+                // vu depuis ce point de vue, seules la couverture et la tranche avant sont visibles
+                return (
+                  <button
+                    key={b.id}
+                    aria-label={`En cours : ${b.title}`}
+                    className="book3d"
+                    style={{
+                      width: "23%",
+                      left: pile ? `${63 - (i - 1) * 1.5}%` : "9%",
+                      top: pile ? `${2 + (i - 1) * 1}%` : "8%",
+                      ["--z" as string]: pile ? `${(i - 1) * 8}px` : "0px", // = épaisseur : les livres se touchent
+                      ["--rot" as string]: pile ? `${[0, 6, -4, 9, -2][i]}deg` : "-12deg",
+                      ["--lx" as string]: pile ? "15%" : "75%", // le reflet vient du côté de la lampe
+                    }}
+                    onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+                  >
+                    {(!pile || i === 1) && <span className="shadow" />}
+                    <span className="front" />
+                    <span
+                      className="cover"
+                      style={{ backgroundImage: b.coverUrl ? `url("${b.coverUrl}")` : undefined, backgroundColor: color }}
+                    >
+                      {!b.coverUrl && (
+                        <span className="gilt absolute inset-[10%] flex items-center justify-center border border-brass/50 p-1 text-center text-[0.5rem] leading-tight">
+                          {b.title}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {reading.length > 0 && (
+            <span className="room-label" style={{ left: `${SPOTS.table.left + SPOTS.table.width / 2}%`, top: `${SPOTS.table.top + 5.5}%` }}>
               En cours
               <span className="room-count">{plural(reading.length)}</span>
             </span>
