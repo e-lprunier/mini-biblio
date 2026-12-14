@@ -154,7 +154,6 @@ body {
 }
 
 .spine {
-  writing-mode: vertical-rl;
   transform-origin: bottom;
   transition: transform 0.2s ease;
   box-shadow:

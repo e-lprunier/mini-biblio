@@ -39,9 +39,11 @@ export function Shelf({ books }: { books: Book[] }) {
               }}
             >
               <span className="bands absolute inset-0" />
+              {/* Texte horizontal tourné de -90° : rendu identique sur Safari, Chrome et Firefox
+                  (writing-mode + rotation affiche le texte en miroir sur iOS). */}
               <span
-                className={`gilt max-h-[80%] font-semibold ${width >= 38 && b.title.length > 18 ? "line-clamp-2 text-[0.78rem] leading-[1.05]" : "line-clamp-1 text-[0.9rem] leading-none"}`}
-                style={{ transform: "rotate(180deg)" }}
+                className={`gilt absolute left-1/2 top-1/2 text-center font-semibold ${width >= 38 && b.title.length > 18 ? "line-clamp-2 text-[0.78rem] leading-[1.05]" : "truncate text-[0.9rem] leading-none"}`}
+                style={{ width: height - 34, transform: "translate(-50%, -50%) rotate(-90deg)" }}
               >
                 {b.title}
               </span>

@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Loader2, Sparkles, Trash2 } from "lucide-react";
+import { lookupIsbn, searchBooks } from "@/lib/lookup";
+import { findMatch } from "@/lib/normalize";
+import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
 import { BookCover } from "@/components/BookCover";
 import { StatusPicker } from "@/components/StatusPicker";
@@ -84,6 +87,8 @@ export function BookDetail() {
         )}
       </section>
 
+      {(!book.coverUrl || !book.summary || !book.isbn) && <Enrich book={book} onPatch={(p) => update(book.id, p)} />}
+
       {(book.status === "wishlist" || !book.owned) && (
         <section>
           <h2 className="smallcaps mb-3 text-brass">Se le procurer</h2>
@@ -143,5 +148,42 @@ function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | 
       placeholder="Ce que j'en ai pensé, une citation à retenir…"
       className="field resize-y leading-relaxed"
     />
+  );
+}
+
+/** Récupère les infos manquantes (couverture, résumé, ISBN…) sans toucher à ce qui est déjà rempli. */
+function Enrich({ book, onPatch }: { book: Book; onPatch: (p: Partial<Book>) => void }) {
+  const [state, setState] = useState<"idle" | "loading" | "none" | "done">("idle");
+
+  async function run() {
+    setState("loading");
+    let found = book.isbn ? await lookupIsbn(book.isbn) : null;
+    if (!found) {
+      const results = await searchBooks(`${book.title} ${book.author}`, 6);
+      found = results.find((r) => findMatch(r, [book])) ?? null;
+    }
+    if (!found) return setState("none");
+    const patch: Partial<Book> = {};
+    if (!book.coverUrl && found.coverUrl) patch.coverUrl = found.coverUrl;
+    if (!book.summary && found.summary) patch.summary = found.summary;
+    if (!book.isbn && found.isbn) patch.isbn = found.isbn;
+    if (!book.categories.length && found.categories.length) patch.categories = found.categories;
+    if (!book.publisher && found.publisher) patch.publisher = found.publisher;
+    if (!book.publishedYear && found.publishedYear) patch.publishedYear = found.publishedYear;
+    if (!book.pageCount && found.pageCount) patch.pageCount = found.pageCount;
+    if (found.author && book.author && found.author.toLowerCase() === book.author.toLowerCase()) patch.author = found.author;
+    if (Object.keys(patch).length) onPatch(patch);
+    setState(Object.keys(patch).length ? "done" : "none");
+  }
+
+  if (state === "done") return null;
+  return (
+    <div className="flex items-center justify-center gap-3">
+      <button onClick={run} disabled={state === "loading"} className="btn-ghost flex items-center gap-2 px-4 py-2 disabled:opacity-60">
+        {state === "loading" ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+        Compléter les infos (couverture, résumé…)
+      </button>
+      {state === "none" && <span className="text-sm italic text-parchment-mute">Rien de plus trouvé.</span>}
+    </div>
   );
 }
