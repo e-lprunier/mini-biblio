@@ -7,6 +7,8 @@ import { Shelf, spineColor } from "@/components/Shelf";
 import { BookReveal } from "./BookReveal";
 
 type Side = "left" | "right";
+
+const plural = (n: number) => `${n} livre${n > 1 ? "s" : ""}`;
 type Picked = { book: Book; rect: DOMRect };
 
 /* Repères dans la photo (en % de l'image 1536 × 2720) */
@@ -88,7 +90,7 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
         <div>
           <h1 className="gilt text-3xl leading-none">Ma bibliothèque</h1>
           <p className="mt-1 text-sm italic text-parchment-mute">
-            {owned.length + reading.length} livre{owned.length + reading.length > 1 ? "s" : ""} · {wishlist.length} en wishlist
+            {plural(owned.length + reading.length)} · {wishlist.length} en wishlist
           </p>
         </div>
         <button onClick={onClassic} aria-label="Vue liste et recherche" className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-sm">
@@ -125,29 +127,36 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
               style={{ left: `${SPOTS[side].left}%`, top: `${SPOTS[side].top}%`, width: `${SPOTS[side].width}%`, height: `${SPOTS[side].height}%` }}
             >
               <span className="room-plaque">
-                {side === "left" ? "Wishlist" : "Ma bibliothèque"} · {side === "left" ? wishlist.length : owned.length}
+                {side === "left" ? "Wishlist" : "Ma bibliothèque"}
+                <span className="room-count">{plural(side === "left" ? wishlist.length : owned.length)}</span>
               </span>
             </button>
           ))}
 
-          {/* Lecture en cours posée sur la table */}
-          {reading.slice(0, 2).map((b, i) => (
-            <button
-              key={b.id}
-              aria-label={`En cours : ${b.title}`}
-              className="room-tablebook"
-              style={{
-                left: `${i === 0 ? 55 : 36}%`,
-                top: `${SPOTS.table.top - 6}%`,
-                ["--rot" as string]: i === 0 ? "-7deg" : "9deg",
-                background: b.coverUrl ? `center/cover url("${b.coverUrl}"), ${spineColor(b.title)}` : spineColor(b.title),
-              }}
-              onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
-            />
-          ))}
+          {/* Lecture en cours : le premier livre à plat, les suivants en pile à côté */}
+          {reading.slice(0, 5).map((b, i) => {
+            const stacked = i > 0;
+            return (
+              <button
+                key={b.id}
+                aria-label={`En cours : ${b.title}`}
+                className={`room-tablebook ${stacked ? "stacked" : ""}`}
+                style={{
+                  left: `${stacked ? 55 - (i - 1) * 1.4 : 36}%`,
+                  top: `${SPOTS.table.top - 6}%`,
+                  zIndex: i,
+                  ["--rot" as string]: stacked ? `${[0, 7, 2, 9, 4][i]}deg` : "-7deg",
+                  ["--lift" as string]: `${-(i - 1) * 16}%`,
+                  background: b.coverUrl ? `center/cover url("${b.coverUrl}"), ${spineColor(b.title)}` : spineColor(b.title),
+                }}
+                onClick={(e) => pick(b, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+              />
+            );
+          })}
           {reading.length > 0 && (
-            <span className="room-label" style={{ left: `${SPOTS.table.left + SPOTS.table.width / 2}%`, top: `${SPOTS.table.top + 6.5}%` }}>
-              En cours · {reading.length}
+            <span className="room-label" style={{ left: `${SPOTS.table.left + SPOTS.table.width / 2}%`, top: `${SPOTS.table.top + 6}%` }}>
+              En cours
+              <span className="room-count">{plural(reading.length)}</span>
             </span>
           )}
         </div>
