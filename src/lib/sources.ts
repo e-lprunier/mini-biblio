@@ -82,11 +82,25 @@ function bnfAuthor(c: string) {
   return first ? `${first} ${last}` : last;
 }
 
+/** Retire un nom d'auteur collé en fin de titre (« Titre Giuliano da Empoli » → « Titre »). */
+function stripTrailingAuthor(title: string, author: string) {
+  const authorWords = new Set(normalize(author).split(" "));
+  const words = title.trim().split(/\s+/);
+  let cut = words.length;
+  while (cut > 1 && authorWords.has(normalize(words[cut - 1])) ) cut--;
+  // on ne coupe que si au moins deux mots du nom ont été retirés
+  return words.length - cut >= 2 ? words.slice(0, cut).join(" ") : title;
+}
+
 function fromBnf(rec: string): BookCandidate | null {
   const rawTitle = field(rec, "title");
   if (!rawTitle) return null;
-  const title = rawTitle.split(" / ")[0].replace(/\s*\[[^\]]*\]\s*/g, " ").replace(/\s+:\s+/, " : ").trim();
   const creators = fields(rec, "creator").filter((c) => /Auteur/i.test(c));
+  // « Titre (Éd. augmentée) Prénom Nom » → « Titre »
+  let title = rawTitle.split(" / ")[0].replace(/\s*\[[^\]]*\]\s*/g, " ").replace(/\s*\([^)]*\)/g, " ");
+  const firstAuthor = creators[0] ? bnfAuthor(creators[0]) : "";
+  if (firstAuthor) title = stripTrailingAuthor(title, firstAuthor);
+  title = title.replace(/\s+/g, " ").replace(/\s+:\s+/, " : ").trim();
   const isbn = fields(rec, "identifier").map((i) => (i.startsWith("ISBN") ? cleanIsbn(i) : null)).find(Boolean) ?? null;
   const pages = field(rec, "format")?.match(/\((\d+)\s*p\./)?.[1];
   const year = field(rec, "date")?.match(/\d{4}/)?.[0];
