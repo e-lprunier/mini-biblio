@@ -96,9 +96,11 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 <!-- EVAL:START -->
 | Métrique | Moteur | Aléatoire |
 |---|---|---|
-| Hit Rate@10 | *calculé au premier lancement* | 0,10 |
-| Rang médian (sur 100) | — | 50 |
-| MRR | — | ≈ 0,05 |
+| **Hit Rate@10** | **0,31** | 0,10 |
+| **Rang médian** (sur 96) | **29** | 48,5 |
+| **MRR** | **0,15** | ≈ 0,05 |
+
+*Mesuré le 14/12/2026 sur ma bibliothèque (13 livres notés ≥ 4★, 95 distracteurs de genres variés). Le moteur replace un livre apprécié dans le top 10 trois fois plus souvent que le hasard. Résultat à interpréter avec prudence vu la taille de l'échantillon : l'évaluation est relancée chaque nuit (artefact `eval-results.json` du workflow).*
 <!-- EVAL:END -->
 
 ### Pistes d'amélioration

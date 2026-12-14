@@ -91,7 +91,7 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
     log.info("  requêtes : %s", queries)
     found: list[Candidate] = []
     for q in dict.fromkeys(queries):
-        found += gb.search(q)
+        found += gb.search(q, 40)
     return found
 
 
