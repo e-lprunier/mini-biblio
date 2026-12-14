@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Loader2, Plus, RefreshCw, X } from "lucide-react";
+import { ChevronsUp, Heart, Loader2, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import type { Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
+import { spineColor } from "@/components/Shelf";
+import { buyLinks } from "@/lib/links";
 
 const LOCAL_DISMISSED = "mini-biblio:recos-ecartees";
 const CACHE = "mini-biblio:recos-cache";
@@ -139,99 +141,161 @@ export default function RecommendationsPage() {
       </Intro>
     );
 
-  const visible = (recs ?? []).filter((r) => !added.has(r.key));
-  const visibleSimilar = similar.filter((r) => !added.has(r.key) && !visible.some((v) => v.key === r.key));
+  // Le flux : d'abord les « lectures proches » (similarité), puis auteurs / thèmes
+  const feed = [...similar.filter((r) => !(recs ?? []).some((v) => v.key === r.key)), ...(recs ?? [])];
 
   return (
-    <div className="rise space-y-6">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h1 className="gilt text-4xl">Pour toi</h1>
-          {seeds && (seeds.authors.length > 0 || seeds.themes.length > 0) && (
-            <p className="mt-1 text-sm italic text-parchment-mute">
-              D&apos;après tes goûts : {[...seeds.authors.slice(0, 3), ...seeds.themes.slice(0, 2)].join(", ")}
-            </p>
-          )}
+    <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.6rem)] top-[calc(env(safe-area-inset-top)+3.9rem)] z-10 sm:bottom-0 sm:top-[4.4rem]">
+      <div className="relative mx-auto h-full max-w-md">
+        {/* En-tête flottant */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-gradient-to-b from-wood-950/80 to-transparent px-4 pb-6 pt-3">
+          <div>
+            <p className="gilt text-2xl leading-none">Pour toi</p>
+            {seeds && (seeds.authors.length > 0 || seeds.themes.length > 0) && (
+              <p className="mt-1 max-w-[16rem] truncate text-xs italic text-parchment-mute">
+                D&apos;après {[...seeds.authors.slice(0, 3), ...seeds.themes.slice(0, 1)].join(", ")}
+              </p>
+            )}
+          </div>
+          <button onClick={() => load(true)} disabled={loading} aria-label="Actualiser" className="pointer-events-auto rounded-full bg-black/30 p-2.5 text-brass-light backdrop-blur disabled:opacity-50">
+            <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
+          </button>
         </div>
-        <button onClick={() => load(true)} disabled={loading} aria-label="Actualiser" className="btn-ghost p-2.5 disabled:opacity-50">
-          <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
-        </button>
+
+        {recs === null || (loading && feed.length === 0) ? (
+          <p className="flex h-full items-center justify-center gap-2 italic text-parchment-mute">
+            <Loader2 className="animate-spin" size={18} /> Le libraire parcourt les rayons…
+          </p>
+        ) : (
+          <div className="no-scrollbar h-full snap-y snap-mandatory overflow-y-scroll overscroll-contain">
+            {feed.map((r, i) => (
+              <FeedCard
+                key={r.key}
+                r={r}
+                first={i === 0}
+                added={added.has(r.key)}
+                onAdd={() => toWishlist(r)}
+                onDismiss={() => dismiss(r)}
+              />
+            ))}
+            <section className="flex h-full snap-start flex-col items-center justify-center gap-4 px-8 text-center">
+              <p className="gilt text-3xl">Tu as fait le tour</p>
+              <p className="fleuron w-40 text-lg">❦</p>
+              <p className="text-parchment-dim">
+                {seeds && !seeds.hasLikes
+                  ? "Note tes lectures (★) pour des suggestions plus justes."
+                  : "Ajoute et note d'autres lectures pour en découvrir de nouvelles."}
+              </p>
+              <button onClick={() => load(true)} className="btn-brass flex items-center gap-2 px-5 py-2.5">
+                <RefreshCw size={16} /> Actualiser
+              </button>
+            </section>
+          </div>
+        )}
       </div>
-
-      {seeds && !seeds.hasLikes && (
-        <p className="panel p-3 text-sm text-parchment-dim">
-          Astuce : note tes lectures (★) pour des recommandations plus justes. Pour l&apos;instant, je me base sur toute ta bibliothèque.
-        </p>
-      )}
-
-      {visibleSimilar.length > 0 && (
-        <Section title="Lectures proches" subtitle="d'après le contenu des livres que tu as aimés">
-          {visibleSimilar.map((r) => (
-            <Card key={r.key} r={r} onAdd={() => toWishlist(r)} onDismiss={() => dismiss(r)} />
-          ))}
-        </Section>
-      )}
-
-      {recs === null || (loading && !visible.length) ? (
-        <p className="flex items-center justify-center gap-2 py-16 italic text-parchment-mute">
-          <Loader2 className="animate-spin" size={18} /> Le libraire parcourt les rayons…
-        </p>
-      ) : visible.length === 0 ? (
-        <p className="py-16 text-center italic text-parchment-mute">Rien de nouveau pour l&apos;instant. Ajoute et note d&apos;autres lectures !</p>
-      ) : (
-        <Section title="Auteurs et thèmes que tu aimes">
-          {visible.map((r) => (
-            <Card key={r.key} r={r} onAdd={() => toWishlist(r)} onDismiss={() => dismiss(r)} />
-          ))}
-        </Section>
-      )}
-
-      {added.size > 0 && (
-        <p className="text-center text-sm text-parchment-mute">
-          <Check size={14} className="mr-1 inline text-brass" />
-          {added.size} livre{added.size > 1 ? "s" : ""} ajouté{added.size > 1 ? "s" : ""} à ta <Link href="/wishlist" className="text-brass underline-offset-4 hover:underline">wishlist</Link>
-        </p>
-      )}
     </div>
   );
 }
 
-function Section({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+/** Une recommandation plein écran, façon TikTok : tap = résumé, swipe = suivant. */
+function FeedCard({
+  r,
+  first,
+  added,
+  onAdd,
+  onDismiss,
+}: {
+  r: Recommendation;
+  first: boolean;
+  added: boolean;
+  onAdd: () => void;
+  onDismiss: () => void;
+}) {
+  const [flipped, setFlipped] = useState(false);
+  const [hint, setHint] = useState(first);
+  const hasCover = r.coverUrl && !r.coverUrl.includes("default=false");
+  const buy = buyLinks(r).online[0];
+
   return (
-    <section className="space-y-3">
-      <h2>
-        <span className="smallcaps text-brass">{title}</span>
-        {subtitle && <span className="ml-2 text-sm italic text-parchment-mute">{subtitle}</span>}
-      </h2>
-      <ul className="grid gap-3 sm:grid-cols-2">{children}</ul>
+    <section className="relative flex h-full snap-start snap-always items-center justify-center overflow-hidden" onTouchStart={() => hint && setHint(false)}>
+      {/* Fond : la couverture floutée, ou la couleur de reliure */}
+      <div className="absolute inset-0" style={{ background: `radial-gradient(circle at 50% 35%, ${spineColor(r.title)}cc, #140d08 75%)` }} />
+      {hasCover && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={r.coverUrl!} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-125 object-cover opacity-35 blur-2xl" />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-t from-wood-950 via-wood-950/30 to-wood-950/40" />
+
+      {/* Couverture / résumé */}
+      <button
+        onClick={() => {
+          setFlipped((f) => !f);
+          setHint(false);
+        }}
+        aria-label={flipped ? "Revenir à la couverture" : "Lire le résumé"}
+        className="relative z-10 -mt-24 w-[min(62vw,17rem)] [perspective:1200px]"
+      >
+        <div className={`relative transition-transform duration-500 [transform-style:preserve-3d] ${flipped ? "[transform:rotateY(180deg)]" : ""}`}>
+          <div className="[backface-visibility:hidden]">
+            <BookCover book={r} className="w-full shadow-[0_30px_60px_-15px_rgba(0,0,0,0.9)]" />
+          </div>
+          <div className="panel absolute inset-0 flex flex-col overflow-hidden p-4 text-left [backface-visibility:hidden] [transform:rotateY(180deg)]">
+            <p className="smallcaps mb-2 text-xs text-brass">Résumé</p>
+            <div className="no-scrollbar flex-1 overflow-y-auto text-[0.95rem] leading-snug text-parchment-dim">
+              {r.summary ?? <span className="italic text-parchment-mute">Pas de résumé disponible pour ce livre.</span>}
+            </div>
+          </div>
+        </div>
+        {!flipped && r.summary && !first && (
+          <span className="mt-3 block text-center text-xs italic text-parchment-mute">Touche la couverture pour le résumé</span>
+        )}
+      </button>
+
+      {/* Actions, à droite comme sur TikTok */}
+      <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-4">
+        <Action label={added ? "Ajouté" : "Wishlist"} onClick={onAdd} active={added}>
+          <Heart size={26} className={added ? "fill-leather-light text-leather-light" : ""} />
+        </Action>
+        <Action label="Pas pour moi" onClick={onDismiss}>
+          <X size={26} />
+        </Action>
+        <a href={buy.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-1 text-[0.65rem] smallcaps text-parchment-dim">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/35 text-parchment ring-1 ring-brass/30 backdrop-blur">
+            <ShoppingBag size={22} />
+          </span>
+          Acheter
+        </a>
+      </div>
+
+      {/* Titre, auteur, raison */}
+      <div className="absolute inset-x-0 bottom-0 z-10 px-4 pb-5 pr-20">
+        <p className="mb-1 text-xs text-brass">{r.reason}</p>
+        <p className="font-display text-[1.7rem] font-semibold leading-[1.05] text-parchment line-clamp-3">{r.title}</p>
+        <p className="mt-1 italic text-parchment-dim line-clamp-1">
+          {r.author}
+          {r.publishedYear ? ` · ${r.publishedYear}` : ""}
+        </p>
+      </div>
+
+      {hint && !flipped && (
+        <div className="pointer-events-none absolute bottom-[13rem] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center text-parchment-dim">
+          <span className="mb-1 text-xs italic">Touche la couverture pour le résumé</span>
+          <ChevronsUp className="animate-bounce" size={26} />
+          <span className="text-xs smallcaps">Swipe pour le suivant</span>
+        </div>
+      )}
     </section>
   );
 }
 
-function Card({ r, onAdd, onDismiss }: { r: Recommendation; onAdd: () => void; onDismiss: () => void }) {
-  const [open, setOpen] = useState(false);
+function Action({ label, onClick, active, children }: { label: string; onClick: () => void; active?: boolean; children: React.ReactNode }) {
   return (
-    <li className="panel flex gap-3 p-3">
-      <BookCover book={r} className="w-20 shrink-0 self-start" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <p className="font-display text-xl leading-tight text-parchment line-clamp-2">{r.title}</p>
-        <p className="text-sm italic text-parchment-dim line-clamp-1">{r.author}</p>
-        <p className="mt-1 text-xs text-brass/90">{r.reason}</p>
-        {r.summary && (
-          <button onClick={() => setOpen(!open)} className={`mt-1.5 text-left text-sm leading-snug text-parchment-mute ${open ? "" : "line-clamp-2"}`}>
-            {r.summary}
-          </button>
-        )}
-        <div className="mt-auto flex gap-2 pt-2">
-          <button onClick={onAdd} className="btn-brass flex items-center gap-1.5 px-3 py-1.5 text-sm">
-            <Plus size={15} /> Wishlist
-          </button>
-          <button onClick={onDismiss} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-sm">
-            <X size={15} /> Pas pour moi
-          </button>
-        </div>
-      </div>
-    </li>
+    <button onClick={onClick} className="flex flex-col items-center gap-1 text-[0.65rem] smallcaps text-parchment-dim">
+      <span className={`flex h-12 w-12 items-center justify-center rounded-full backdrop-blur ring-1 transition ${active ? "bg-parchment/90 ring-brass" : "bg-black/35 text-parchment ring-brass/30"}`}>
+        {children}
+      </span>
+      {label}
+    </button>
   );
 }
 

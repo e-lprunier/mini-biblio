@@ -50,10 +50,10 @@ function topSeeds(books: SeedBook[]) {
     }
   }
   const top = (m: Map<string, Seed>, n: number) => [...m.values()].sort((a, b) => b.weight - a.weight).slice(0, n);
-  return { authors: top(authors, 4), themes: top(themes, 3), hasLikes: liked.some((b) => (b.rating ?? 0) >= 4) };
+  return { authors: top(authors, 6), themes: top(themes, 4), hasLikes: liked.some((b) => (b.rating ?? 0) >= 4) };
 }
 
-export async function recommend(books: SeedBook[], dismissed: string[], max = 24): Promise<Recommendation[]> {
+export async function recommend(books: SeedBook[], dismissed: string[], max = 40): Promise<Recommendation[]> {
   const { authors, themes } = topSeeds(books);
   const g = hasGoogleKey();
 
