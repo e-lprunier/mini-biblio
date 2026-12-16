@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, X } from "lucide-react";
 import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
@@ -48,8 +49,9 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
   const flying = phase === "fly" || phase === "open";
   const panelOpen = phase === "open";
 
-  return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal aria-label={book.title}>
+  // Rendu dans <body> : au-dessus de la barre du bas
+  return createPortal(
+    <div className="fixed inset-0 z-[60]" role="dialog" aria-modal aria-label={book.title}>
       {/* Pénombre */}
       <button
         aria-label="Fermer"
@@ -121,6 +123,7 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

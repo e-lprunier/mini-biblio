@@ -31,21 +31,28 @@
 
 html {
   color-scheme: dark;
-  background: var(--color-wood-950);
+  background: var(--color-wood-900); /* même teinte que la page : aucune bande en haut ou en bas */
 }
 
 body {
   font-family: var(--font-serif);
   color: var(--color-parchment);
   background-color: var(--color-wood-900);
+  font-size: 17px;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Fond fixe plein écran (background-attachment: fixed est ignoré sur iPhone) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   /* halo de lampe de lecture + veinage du bois */
   background-image:
     radial-gradient(ellipse 70% 45% at 50% -5%, rgba(230, 180, 100, 0.16), transparent 70%),
     radial-gradient(ellipse 60% 60% at 100% 100%, rgba(122, 35, 40, 0.10), transparent 70%),
     repeating-linear-gradient(92deg, rgba(0, 0, 0, 0.05) 0 2px, transparent 2px 9px, rgba(255, 220, 170, 0.018) 9px 11px, transparent 11px 23px);
-  background-attachment: fixed;
-  font-size: 17px;
-  -webkit-tap-highlight-color: transparent;
 }
 
 ::selection {
@@ -430,6 +437,9 @@ body {
   background: linear-gradient(90deg, rgba(20, 12, 7, 0.75), rgba(30, 18, 10, 0.45) 10%, rgba(30, 18, 10, 0.45) 90%, rgba(20, 12, 7, 0.75));
   box-shadow: inset 10px 0 18px -8px rgba(0, 0, 0, 0.8), inset -10px 0 18px -8px rgba(0, 0, 0, 0.8);
   transition: opacity 0.45s ease;
+}
+@media (max-width: 639px) {
+  .closeup { padding-bottom: calc(env(safe-area-inset-bottom) + 6.5rem); } /* sous la barre du bas */
 }
 .closeup .shelf { --row: 196px; border-radius: 4px; }
 .brass-plate {

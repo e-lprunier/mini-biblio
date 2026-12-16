@@ -9,6 +9,7 @@ import type { Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { spineColor } from "@/components/Shelf";
 import { buyLinks } from "@/lib/links";
+import { Immersive } from "@/lib/useImmersive";
 
 const LOCAL_DISMISSED = "mini-biblio:recos-ecartees";
 const CACHE = "mini-biblio:recos-cache";
@@ -145,10 +146,11 @@ export default function RecommendationsPage() {
   const feed = [...similar.filter((r) => !(recs ?? []).some((v) => v.key === r.key)), ...(recs ?? [])];
 
   return (
-    <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.6rem)] top-[calc(env(safe-area-inset-top)+3.9rem)] z-10 sm:bottom-0 sm:top-[4.4rem]">
+    <div className="fixed inset-0 z-10 sm:top-[4.4rem]">
+      <Immersive />
       <div className="relative mx-auto h-full max-w-md">
         {/* En-tête flottant */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-gradient-to-b from-wood-950/80 to-transparent px-4 pb-6 pt-3">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-gradient-to-b from-wood-950/80 to-transparent px-4 pb-6 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:pt-3">
           <div>
             <p className="gilt text-2xl leading-none">Pour toi</p>
             {seeds && (seeds.authors.length > 0 || seeds.themes.length > 0) && (
@@ -252,7 +254,7 @@ function FeedCard({
       </button>
 
       {/* Actions, à droite comme sur TikTok */}
-      <div className="absolute bottom-24 right-3 z-20 flex flex-col items-center gap-4">
+      <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+10.5rem)] right-3 z-20 sm:bottom-24 flex flex-col items-center gap-4">
         <Action label={added ? "Ajouté" : "Wishlist"} onClick={onAdd} active={added}>
           <Heart size={26} className={added ? "fill-leather-light text-leather-light" : ""} />
         </Action>
@@ -268,7 +270,7 @@ function FeedCard({
       </div>
 
       {/* Titre, auteur, raison */}
-      <div className="absolute inset-x-0 bottom-0 z-10 px-4 pb-5 pr-20">
+      <div className="absolute inset-x-0 bottom-0 z-10 px-4 pb-[calc(env(safe-area-inset-bottom)+5.8rem)] pr-20 sm:pb-5">
         <p className="mb-1 text-xs text-brass">{r.reason}</p>
         <p className="font-display text-[1.7rem] font-semibold leading-[1.05] text-parchment line-clamp-3">{r.title}</p>
         <p className="mt-1 italic text-parchment-dim line-clamp-1">
@@ -278,7 +280,7 @@ function FeedCard({
       </div>
 
       {hint && !flipped && (
-        <div className="pointer-events-none absolute bottom-[13rem] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center text-parchment-dim">
+        <div className="pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)+18rem)] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center text-parchment-dim">
           <span className="mb-1 text-xs italic">Touche la couverture pour le résumé</span>
           <ChevronsUp className="animate-bounce" size={26} />
           <span className="text-xs smallcaps">Swipe pour le suivant</span>

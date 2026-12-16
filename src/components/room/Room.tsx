@@ -7,6 +7,7 @@ const RATIO = 1536 / 2720; // proportions de la photo
 import type { Book } from "@/lib/types";
 import { Shelf, spineColor } from "@/components/Shelf";
 import { BookReveal } from "./BookReveal";
+import { useImmersive } from "@/lib/useImmersive";
 
 type Side = "left" | "right";
 
@@ -62,12 +63,7 @@ export function Room({
   }, []);
 
   // Écran immersif : le bandeau de l'app est masqué tant que la pièce est affichée (mobile)
-  useEffect(() => {
-    document.body.dataset.immersive = "1";
-    return () => {
-      delete document.body.dataset.immersive;
-    };
-  }, []);
+  useImmersive();
 
   const wishlist = useMemo(
     () => books.filter((b) => b.status === "wishlist"),
@@ -133,7 +129,7 @@ export function Room({
   return (
     <div
       ref={frame}
-      className="room fixed inset-x-0 top-0 bottom-[calc(env(safe-area-inset-bottom)+4.55rem)] z-10 sm:top-[4.35rem] sm:bottom-0"
+      className="room fixed inset-0 z-10 sm:top-[4.35rem]" /* plein écran : la barre du bas flotte, translucide, sur la photo */
     >
       {scene?.contain && <div className="room-backdrop" aria-hidden />}
 
@@ -142,7 +138,7 @@ export function Room({
         <button
           onClick={onClassic}
           aria-label="Vue liste et recherche"
-          className="absolute right-3 top-[calc(env(safe-area-inset-top)+0.6rem)] z-20 flex h-10 w-10 items-center justify-center rounded-full bg-black/35 text-brass-light ring-1 ring-brass/30 backdrop-blur-md transition hover:bg-black/50"
+          className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full bg-black/35 text-brass-light ring-1 ring-brass/30 backdrop-blur-md transition hover:bg-black/50 sm:top-3"
         >
           <LayoutGrid size={18} />
         </button>
@@ -367,7 +363,7 @@ export function Room({
       )}
 
       {hint && !focus && (
-        <p className="pointer-events-none absolute inset-x-0 bottom-3 px-3 text-center text-xs italic text-parchment-dim drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
+        <p className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6.2rem)] px-3 sm:bottom-3 text-center text-xs italic text-parchment-dim drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
           Touche une bibliothèque pour t&apos;en approcher
         </p>
       )}

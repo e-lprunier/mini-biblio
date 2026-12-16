@@ -22,7 +22,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-5xl flex-col">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-brass/10 bg-wood-900/70 px-5 pt-[max(env(safe-area-inset-top),0.9rem)] pb-3 backdrop-blur-md">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-brass/10 bg-wood-950/55 backdrop-saturate-150 px-5 pt-[max(env(safe-area-inset-top),0.9rem)] pb-3 backdrop-blur-md">
         <Link href="/" className="flex items-baseline gap-2">
           <span className="gilt text-[1.7rem] font-semibold leading-none">Mini-biblio</span>
           <span className="hidden italic text-parchment-mute text-sm sm:inline">ex libris</span>
@@ -51,7 +51,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="flex-1 px-4 pb-32 pt-4 sm:px-6 sm:pb-12">{children}</main>
 
       {!hideNav && (
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-brass/20 bg-wood-950/92 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur-md sm:hidden">
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-brass/15 bg-gradient-to-b from-wood-950/55 to-wood-950/80 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur-xl backdrop-saturate-150 sm:hidden" /* verre fumé : la page se voit dessous, jusqu'au bord */>
           <div className="mx-auto grid max-w-md grid-cols-5 items-end">
             {TABS.map(({ href, label, Icon, main }) =>
               main ? (
@@ -59,7 +59,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={href}
                   href={href}
                   aria-label="Scanner un livre"
-                  className="btn-brass mx-auto -mt-7 flex h-16 w-16 items-center justify-center !rounded-full ring-4 ring-wood-950"
+                  className="btn-brass mx-auto -mt-7 flex h-16 w-16 items-center justify-center !rounded-full ring-4 ring-wood-950/70"
                 >
                   <Icon size={28} strokeWidth={1.8} />
                 </Link>
