@@ -61,15 +61,18 @@ def leave_one_out(books_by_user: dict[str, list[dict]], distractors: np.ndarray,
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     sb = Supabase()
-    books = sb.select("books", "id,user_id,title,status,rating,embedding")
+    from .run import EMBEDDING_VERSION, Embedder  # import tardif : charge sentence-transformers
+
+    books = sb.select("books", "id,user_id,title,status,rating,embedding,embedding_model")
     by_user: dict[str, list[dict]] = {}
     for b in books:
-        b["embedding"] = np.asarray(parse_vector(b["embedding"]), dtype=np.float32) if b["embedding"] else None
+        # Un vecteur d'une autre version (modèle, découpage) n'est pas comparable aux distracteurs : ignoré.
+        current = b["embedding"] and b["embedding_model"] == EMBEDDING_VERSION
+        b["embedding"] = np.asarray(parse_vector(b["embedding"]), dtype=np.float32) if current else None
         by_user.setdefault(b["user_id"], []).append(b)
 
     # Distracteurs : les candidats déjà vectorisés par le moteur (livres que les lecteurs n'ont pas)
-    from .run import Embedder  # import tardif : charge le modèle
-    rows = sb.select("recommendations", "title,author,summary,categories")
+    rows = sb.select("recommendations", "title,author,summary,categories", order="user_id,rec_key")
     # Distracteurs variés : des livres « au hasard » de genres très différents
     from .candidates import GoogleBooks
     gb = GoogleBooks()
@@ -80,13 +83,13 @@ def main() -> None:
     seen = set()
     rows = [r for r in rows if not (r["title"] in seen or seen.add(r["title"]))]
     log.info("Distracteurs : %d livres", len(rows))
-    from .text import book_text
+    from .text import book_chunks
     emb = Embedder()
-    distractors = emb.encode([book_text(r["title"], r["author"], r["categories"], r["summary"]) for r in rows])
+    distractors = emb.embed([book_chunks(r["title"], r["author"], r["categories"], r["summary"]) for r in rows])
 
     res = leave_one_out(by_user, distractors)
     log.info("Résultats leave-one-out : %s", json.dumps(res, ensure_ascii=False))
-    with open("eval-results.json", "w") as f:
+    with open("eval-results.json", "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=2)
 
 

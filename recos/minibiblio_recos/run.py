@@ -1,7 +1,10 @@
 """Pipeline complet, lancé chaque nuit par GitHub Actions :
 
-1. vectorise les livres de la base qui n'ont pas encore d'embedding ;
+1. vectorise les livres de la base sans embedding, ou dont l'embedding vient d'un autre modèle ;
 2. pour chaque lecteur : profil de goût → candidats Google Books → classement → table `recommendations`.
+
+Une erreur sur un lecteur n'arrête pas les autres : ses anciennes recommandations sont conservées,
+et le job se termine en erreur (code 1) pour que l'échec se voie dans GitHub Actions.
 
 Usage : python -m minibiblio_recos.run [--dry-run] [--user <uuid>]
 """
@@ -10,17 +13,23 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sys
 import time
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 
 import numpy as np
 
 from .candidates import Candidate, GoogleBooks, keywords
 from .engine import Liked, book_weight, profile, rank
 from .supabase import Supabase, format_vector, parse_vector
-from .text import book_text, core_title, isbn13, last_name, normalize, rec_key
+from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key
 
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"  # 384 dimensions, français OK
+# Révision figée du modèle sur Hugging Face : une mise à jour du dépôt ne change pas les vecteurs en silence.
+MODEL_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+# Stocké dans books.embedding_model : tout vecteur calculé autrement (autre modèle, autre découpage) est recalculé.
+EMBEDDING_VERSION = f"{MODEL}@{MODEL_REVISION[:12]}/{CHUNKING}"
 TOP_K = 20
 VAGUE = {"fiction", "general", "french fiction", "literary collections", "biography autobiography", "history", "romans", "roman", "livres", "social science", "political science"}
 
@@ -31,7 +40,7 @@ class Embedder:
     def __init__(self):
         from sentence_transformers import SentenceTransformer  # import tardif : lourd
 
-        self.model = SentenceTransformer(MODEL, device="cpu")
+        self.model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu")
         self.cache: dict[str, np.ndarray] = {}
 
     def encode(self, texts: list[str]) -> np.ndarray:
@@ -39,23 +48,41 @@ class Embedder:
             return np.zeros((0, 384), dtype=np.float32)
         return self.model.encode(texts, batch_size=32, normalize_embeddings=True, show_progress_bar=False).astype(np.float32)
 
-    def encode_cached(self, keys: list[str], texts: list[str]) -> np.ndarray:
+    def embed(self, chunk_lists: list[list[str]]) -> np.ndarray:
+        """Un vecteur par livre : moyenne (renormalisée) des vecteurs de ses morceaux de texte."""
+        flat = [t for chunks in chunk_lists for t in chunks]
+        if not flat:
+            return np.zeros((0, 384), dtype=np.float32)
+        vecs = self.encode(flat)
+        out, i = [], 0
+        for chunks in chunk_lists:
+            m = vecs[i : i + len(chunks)].mean(axis=0)
+            out.append(m / (np.linalg.norm(m) or 1.0))
+            i += len(chunks)
+        return np.stack(out).astype(np.float32)
+
+    def embed_cached(self, keys: list[str], chunk_lists: list[list[str]]) -> np.ndarray:
         missing = [i for i, k in enumerate(keys) if k not in self.cache]
         if missing:
-            vecs = self.encode([texts[i] for i in missing])
+            vecs = self.embed([chunk_lists[i] for i in missing])
             for i, v in zip(missing, vecs):
                 self.cache[keys[i]] = v
         return np.stack([self.cache[k] for k in keys]) if keys else np.zeros((0, 384), dtype=np.float32)
 
 
 def embed_books(sb: Supabase, emb: Embedder, books: list[dict], dry_run: bool) -> None:
-    todo = [b for b in books if b.get("embedding") is None]
+    """Vectorise les livres sans embedding ou vectorisés par une autre version (modèle, révision, découpage).
+
+    Le trigger `books_embedding_obsolete` (migration 0003) remet embedding à null quand le titre, l'auteur,
+    les thèmes ou le résumé changent : on ne garde jamais un vecteur calculé sur un ancien texte."""
+    todo = [b for b in books if b.get("embedding") is None or b.get("embedding_model") != EMBEDDING_VERSION]
     log.info("Livres à vectoriser : %d / %d", len(todo), len(books))
-    vecs = emb.encode([book_text(b["title"], b["author"], b["categories"], b["summary"]) for b in todo])
+    vecs = emb.embed([book_chunks(b["title"], b["author"], b["categories"], b["summary"]) for b in todo])
     for b, v in zip(todo, vecs):
         b["embedding"] = v
+        b["embedding_model"] = EMBEDDING_VERSION
         if not dry_run:
-            sb.update("books", {"id": b["id"]}, {"embedding": format_vector(v)})
+            sb.update("books", {"id": b["id"]}, {"embedding": format_vector(v), "embedding_model": EMBEDDING_VERSION})
 
 
 def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
@@ -95,7 +122,9 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
     return found
 
 
-def recommend_user(uid: str, user_books: list[dict], dismissed: set[str], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool) -> int:
+def recommend_user(
+    uid: str, user_books: list[dict], dismissed: set[str], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool, now: str | None = None
+) -> int:
     liked = [
         Liked(b["title"], book_weight(b["status"], b["rating"]), np.asarray(b["embedding"], dtype=np.float32))
         for b in user_books
@@ -131,9 +160,10 @@ def recommend_user(uid: str, user_books: list[dict], dismissed: set[str], gb: Go
     log.info("  candidats retenus : %d", len(cands))
     if not cands:
         return 0
+    now = now or datetime.now(timezone.utc).isoformat()
 
     keys = [rec_key(c.isbn, c.title, c.author) for c in cands]
-    vecs = emb.encode_cached(keys, [book_text(c.title, c.author, c.categories, c.summary) for c in cands])
+    vecs = emb.embed_cached(keys, [book_chunks(c.title, c.author, c.categories, c.summary) for c in cands])
     ranked = rank(prof, vecs, liked, k=TOP_K)
 
     rows = [
@@ -148,14 +178,17 @@ def recommend_user(uid: str, user_books: list[dict], dismissed: set[str], gb: Go
             "categories": cands[i].categories,
             "score": round(score, 4),
             "reason": f"Proche de « {anchor} »",
+            "computed_at": now,
         }
         for i, score, anchor in ranked
     ]
     for r in rows[:5]:
         log.info("    %.3f  %s — %s  (%s)", r["score"], r["title"], r["author"], r["reason"])
     if not dry_run:
-        sb.delete("recommendations", user_id=f"eq.{uid}")
+        # D'abord écrire les nouvelles (upsert), ensuite seulement effacer celles de la nuit précédente :
+        # si l'écriture échoue, le lecteur garde ses anciennes recommandations au lieu d'une liste vide.
         sb.insert("recommendations", rows)
+        sb.delete("recommendations", user_id=f"eq.{uid}", computed_at=f"lt.{now}")
     return len(rows)
 
 
@@ -168,28 +201,43 @@ def main() -> None:
 
     t0 = time.time()
     sb, gb, emb = Supabase(), GoogleBooks(), Embedder()
-    books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,status,rating,embedding")
+    books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,status,rating,embedding,embedding_model")
     for b in books:
         b["embedding"] = parse_vector(b["embedding"])
         b["categories"] = b["categories"] or []
     embed_books(sb, emb, books, args.dry_run)
 
     dismissed: dict[str, set[str]] = defaultdict(set)
-    for d in sb.select("rec_dismissed", "user_id,rec_key"):
+    for d in sb.select("rec_dismissed", "user_id,rec_key", order="user_id,rec_key"):
         dismissed[d["user_id"]].add(d["rec_key"])
 
     by_user: dict[str, list[dict]] = defaultdict(list)
     for b in books:
         by_user[b["user_id"]].append(b)
 
-    total = 0
-    for uid, ub in by_user.items():
-        if args.user and uid != args.user:
-            continue
-        log.info("Lecteur %s… (%d livres)", uid[:8], len(ub))
-        total += recommend_user(uid, ub, dismissed[uid], gb, emb, sb, args.dry_run)
+    users = {uid: ub for uid, ub in by_user.items() if not args.user or uid == args.user}
+    total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run)
 
     log.info("Terminé : %d recommandations, %d appels Google Books, %.0f s", total, gb.calls, time.time() - t0)
+    if failed:
+        log.error("Échec pour %d lecteur(s) sur %d : %s", len(failed), len(users), ", ".join(u[:8] for u in failed))
+        sys.exit(1)
+
+
+def recommend_all(
+    by_user: dict[str, list[dict]], dismissed: dict[str, set[str]], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool
+) -> tuple[int, list[str]]:
+    """Traite chaque lecteur indépendamment : une erreur (réseau, quota, base) n'empêche pas les suivants."""
+    now = datetime.now(timezone.utc).isoformat()
+    total, failed = 0, []
+    for uid, ub in by_user.items():
+        log.info("Lecteur %s… (%d livres)", uid[:8], len(ub))
+        try:
+            total += recommend_user(uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now)
+        except Exception:
+            log.exception("  échec pour ce lecteur : ses recommandations précédentes sont conservées")
+            failed.append(uid)
+    return total, failed
 
 
 if __name__ == "__main__":
