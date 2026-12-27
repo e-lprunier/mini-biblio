@@ -26,7 +26,7 @@ interface LibraryCtx {
 const Ctx = createContext<LibraryCtx | null>(null);
 
 /** Pages accessibles sans être connecté. */
-const PUBLIC_PATHS = ["/connexion", "/u/"];
+const PUBLIC_PATHS = ["/connexion", "/u/", "/confidentialite", "/conditions"];
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
 
 type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean };

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLibrary } from "@/lib/library";
@@ -59,6 +61,11 @@ export default function LoginPage() {
       <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="mt-4 w-full text-center text-sm text-brass">
         {mode === "in" ? "Pas encore de compte ? En créer un" : "J'ai déjà un compte"}
       </button>
+      <p className="mt-6 text-center text-xs text-parchment-mute">
+        En continuant, vous acceptez les{" "}
+        <Link href="/conditions" className="underline underline-offset-2">conditions d&apos;utilisation</Link> et la{" "}
+        <Link href="/confidentialite" className="underline underline-offset-2">politique de confidentialité</Link>.
+      </p>
     </div>
   );
 }
