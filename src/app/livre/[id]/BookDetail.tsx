@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles, Trash2 } from "lucide-react";
 import { lookupIsbn, searchBooks } from "@/lib/lookup";
 import { findMatch } from "@/lib/normalize";
 import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { BookCover } from "@/components/BookCover";
 import { StatusPicker } from "@/components/StatusPicker";
 import { Stars } from "@/components/Stars";
@@ -20,6 +21,7 @@ export function BookDetail() {
   const book = books.find((b) => b.id === id);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [fullSummary, setFullSummary] = useState(false);
+  useDocumentTitle(book?.title);
 
 
   if (!ready) return null;
@@ -35,7 +37,11 @@ export function BookDetail() {
 
   return (
     <article className="rise mx-auto max-w-3xl space-y-7">
-      <Link href="/" className="text-sm text-brass">← Bibliothèque</Link>
+      {book.status === "wishlist" ? (
+        <Link href="/wishlist" className="hit inline-block py-2 text-sm text-brass">← Wishlist</Link>
+      ) : (
+        <Link href="/" className="hit inline-block py-2 text-sm text-brass">← Bibliothèque</Link>
+      )}
 
       <header className="flex flex-col gap-6 sm:flex-row">
         <BookCover book={book} className="mx-auto w-44 shrink-0 sm:mx-0 sm:w-52" />
@@ -121,14 +127,14 @@ export function BookDetail() {
             <span className="text-parchment-dim">Retirer définitivement ce livre ?</span>
             <button
               onClick={async () => { if (await remove(book.id)) router.push("/"); }}
-              className="rounded-full bg-leather px-4 py-1.5 text-parchment"
+              className="hit rounded-full bg-leather px-4 py-1.5 text-parchment"
             >
               Oui, retirer
             </button>
-            <button onClick={() => setConfirmDelete(false)} className="text-parchment-mute">Annuler</button>
+            <button onClick={() => setConfirmDelete(false)} className="hit text-parchment-mute">Annuler</button>
           </div>
         ) : (
-          <button onClick={() => setConfirmDelete(true)} className="flex items-center gap-2 text-sm text-parchment-mute hover:text-leather-light">
+          <button onClick={() => setConfirmDelete(true)} className="hit flex items-center gap-2 text-sm text-parchment-mute hover:text-leather-light">
             <Trash2 size={15} /> Retirer de la bibliothèque
           </button>
         )}
@@ -137,17 +143,52 @@ export function BookDetail() {
   );
 }
 
-function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | null) => void }) {
+/** Avis enregistré tout seul : 1 s après la dernière frappe, ou en quittant le champ (et la page). */
+function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | null) => Promise<void> }) {
   const [review, setReview] = useState(initial);
+  const [state, setState] = useState<"idle" | "pending" | "saving" | "saved">("idle");
+  const latest = useRef({ review, initial, onSave });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    latest.current = { review, initial, onSave };
+  });
+
+  const save = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const { review: r, initial: i, onSave: s } = latest.current;
+    if (r === i) return setState((st) => (st === "pending" ? "idle" : st));
+    setState("saving");
+    await s(r.trim() || null);
+    setState("saved");
+  }, []);
+
+  // En quittant la fiche avant la fin du délai : on enregistre quand même.
+  useEffect(() => () => {
+    if (timer.current) void save();
+  }, [save]);
+
   return (
-    <textarea
-      value={review}
-      onChange={(e) => setReview(e.target.value)}
-      onBlur={() => review !== initial && onSave(review.trim() || null)}
-      rows={4}
-      placeholder="Ce que j'en ai pensé, une citation à retenir…"
-      className="field resize-y leading-relaxed"
-    />
+    <>
+      <textarea
+        value={review}
+        onChange={(e) => {
+          setReview(e.target.value);
+          setState("pending");
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(save, 1000);
+        }}
+        onBlur={save}
+        rows={4}
+        aria-label="Mon avis"
+        aria-describedby="review-state"
+        placeholder="Ce que j'en ai pensé, une citation à retenir…"
+        className="field resize-y leading-relaxed"
+      />
+      <p id="review-state" role="status" className="mt-1 h-5 px-1 text-sm italic text-parchment-mute">
+        {state === "pending" || state === "saving" ? "Enregistrement…" : state === "saved" ? "Enregistré" : ""}
+      </p>
+    </>
   );
 }
 

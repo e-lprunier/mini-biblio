@@ -230,7 +230,7 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
                 onClick={async () => { await setStatus(match.book, "pile"); router.push(`/livre/${match.book.id}`); }}
                 className="btn-brass px-4 py-2"
               >
-                Je l&apos;achète → Dans ma pile
+                Je l&apos;achète → À lire
               </button>
             )}
             <Link href={`/livre/${match.book.id}`} className="btn-ghost px-4 py-2">Voir la fiche</Link>

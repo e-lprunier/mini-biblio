@@ -356,8 +356,20 @@ body::before {
   background: radial-gradient(ellipse at center, rgba(12, 7, 3, 0.72), rgba(12, 7, 3, 0.35) 60%, transparent 75%);
   text-shadow: 0 0 1px rgba(90, 60, 20, 0.9), 0 1px 0 rgba(0, 0, 0, 0.9), 0 0 10px rgba(240, 200, 120, 0.35);
 }
-.room-plaque { top: 6.4%; left: var(--px, 50%); font-size: clamp(0.64rem, 2.9vw, 0.98rem); padding-inline: 0.6em; }
-.room-label { font-size: clamp(0.6rem, 2.6vw, 0.82rem); }
+/* Zone tactile de 44 px au moins autour d'un petit contrôle, invisible : l'apparence ne change pas */
+.hit { position: relative; }
+.hit::after {
+  content: "";
+  position: absolute;
+  top: min(0px, calc((100% - 44px) / 2));
+  bottom: min(0px, calc((100% - 44px) / 2));
+  left: min(0px, calc((100% - 44px) / 2));
+  right: min(0px, calc((100% - 44px) / 2));
+}
+
+/* 11 px minimum partout dans la pièce (lisibilité sur petit écran) */
+.room-plaque { top: 6.4%; left: var(--px, 50%); transform: translateX(calc(-50% + var(--nudge, 0px))); font-size: clamp(11px, 2.9vw, 0.98rem); padding-inline: 0.6em; }
+.room-label { font-size: clamp(11px, 2.6vw, 0.82rem); }
 .room-plaque::before,
 .room-plaque::after,
 .room-label::before,
@@ -375,7 +387,7 @@ body::before {
   font-style: italic;
   font-weight: 400;
   letter-spacing: 0.02em;
-  font-size: 0.72em;
+  font-size: max(11px, 0.72em);
   color: #d8bf86;
 }
 

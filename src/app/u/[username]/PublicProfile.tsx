@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import { useLibrary, fromProfileRow } from "@/lib/library";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { isCloud, supabase } from "@/lib/supabase";
 import { BOOK_COLUMNS, fromRow, type Row } from "@/lib/repo";
 import type { Book, Profile } from "@/lib/types";
@@ -19,6 +20,7 @@ export function PublicProfile() {
   const { session } = useLibrary();
   const [state, setState] = useState<State>({ status: "loading" });
   const [view, setView] = useView();
+  useDocumentTitle("profile" in state ? state.profile.displayName || `@${state.profile.username}` : `@${username}`);
 
   useEffect(() => {
     if (!isCloud) return;
@@ -46,7 +48,7 @@ export function PublicProfile() {
   if (!isCloud) return <p className="py-20 text-center italic text-parchment-mute">Les profils publics nécessitent la synchronisation en ligne.</p>;
   if (state.status === "loading") return <p className="py-20 text-center italic text-parchment-mute">On cherche ce lecteur…</p>;
   if (state.status === "error")
-    return <p role="alert" className="py-20 text-center italic text-parchment-mute">Impossible de charger ce profil pour l&apos;instant. Réessayez plus tard.</p>;
+    return <p role="alert" className="py-20 text-center italic text-parchment-mute">Impossible de charger ce profil pour l&apos;instant. Réessaie plus tard.</p>;
   if (state.status === "missing")
     return (
       <div className="py-20 text-center">

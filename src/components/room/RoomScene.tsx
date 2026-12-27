@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import type { Book } from "@/lib/types";
 import { spineColor } from "@/components/Shelf";
 import { SPOTS, CAMERA, plural, type Side } from "./constants";
@@ -53,7 +54,7 @@ export function RoomScene({
         <RoomPhoto breathing={!focus} />
         <LampLight />
         <DustMotes />
-        <RoomHotspots wishlistCount={wishlistCount} ownedCount={ownedCount} onApproach={onApproach} />
+        <RoomHotspots scene={scene} wishlistCount={wishlistCount} ownedCount={ownedCount} onApproach={onApproach} />
         <TableBooks reading={reading} onPick={onPick} />
         <div className={`room-veil${close ? " on" : ""}`} aria-hidden />
       </div>
@@ -112,15 +113,39 @@ function DustMotes() {
 
 /** Zones tactiles : les deux bibliothèques */
 function RoomHotspots({
+  scene,
   wishlistCount,
   ownedCount,
   onApproach,
 }: {
+  scene: SceneSize | null;
   wishlistCount: number;
   ownedCount: number;
   onApproach: (side: Side) => void;
 }) {
-  return (["left", "right"] as const).map((side) => (
+  const plaques = useRef<(HTMLSpanElement | null)[]>([]);
+
+  // Sur les écrans étroits, la photo est rognée : une plaque centrée sur sa bibliothèque peut sortir de l'écran
+  // (« Ma bibliothèque » dépassait de 9 px à 375 px). On la décale juste assez pour qu'elle reste visible.
+  useLayoutEffect(() => {
+    const fit = () => {
+      for (const el of plaques.current) {
+        const room = el?.closest(".room");
+        if (!el || !room) continue;
+        el.style.setProperty("--nudge", "0px");
+        const r = el.getBoundingClientRect();
+        const box = room.getBoundingClientRect();
+        const margin = 6;
+        const nudge = Math.min(0, box.right - margin - r.right) + Math.max(0, box.left + margin - r.left);
+        el.style.setProperty("--nudge", `${Math.round(nudge)}px`);
+      }
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [scene, wishlistCount, ownedCount]);
+
+  return (["left", "right"] as const).map((side, i) => (
     <button
       key={side}
       aria-label={
@@ -138,6 +163,9 @@ function RoomHotspots({
       }}
     >
       <span
+        ref={(el) => {
+          plaques.current[i] = el;
+        }}
         className="room-plaque"
         style={{ ["--px" as string]: side === "left" ? "60%" : "40%" }}
       >
@@ -203,7 +231,7 @@ function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
                 }}
               >
                 {!b.coverUrl && (
-                  <span className="gilt absolute inset-[10%] flex items-center justify-center border border-brass/50 p-1 text-center text-[0.5rem] leading-tight">
+                  <span className="gilt absolute inset-[10%] flex items-center justify-center border border-brass/50 overflow-hidden break-words p-0.5 text-center text-[11px] leading-none">
                     {b.title}
                   </span>
                 )}

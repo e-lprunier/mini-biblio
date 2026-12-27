@@ -42,7 +42,7 @@ export function ViewToggle({ view, onChange }: { view: View; onChange: (v: View)
           key={v}
           onClick={() => onChange(v)}
           aria-label={v === "etagere" ? "Vue étagère" : "Vue grille"}
-          className={`rounded-full p-2 ${view === v ? "bg-brass/20 text-brass-light" : "text-parchment-mute"}`}
+          className={`hit rounded-full p-2 ${view === v ? "bg-brass/20 text-brass-light" : "text-parchment-mute"}`}
         >
           {v === "etagere" ? <LibraryBig size={18} /> : <LayoutGrid size={18} />}
         </button>

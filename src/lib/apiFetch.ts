@@ -5,8 +5,8 @@ import { isCloud, supabase } from "./supabase";
 export const API_REFUSED = "mini-biblio:api-refused";
 
 const REFUSAL_MESSAGES: Record<number, string> = {
-  401: "Session expirée : reconnectez-vous pour rechercher des livres.",
-  429: "Trop de recherches d'un coup : réessayez dans un instant.",
+  401: "Session expirée : reconnecte-toi pour rechercher des livres.",
+  429: "Trop de recherches d'un coup : réessaie dans un instant.",
 };
 
 /** `fetch` vers nos propres routes API, avec le jeton de session Supabase quand l'app est en mode cloud. */

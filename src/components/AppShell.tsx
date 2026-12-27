@@ -15,15 +15,18 @@ const TABS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { mode, session, error, dismissError } = useLibrary();
+  const { mode, session, error, dismissError, books } = useLibrary();
   const signedOut = mode === "cloud" && !session;
   const hideNav = path === "/connexion" || signedOut;
-  const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  // Fiche d'un livre : l'onglet actif est celui d'où vient le livre (Wishlist ou Bibliothèque).
+  const bookId = path.startsWith("/livre/") ? decodeURIComponent(path.slice(7)) : null;
+  const section = bookId ? (books.find((b) => b.id === bookId)?.status === "wishlist" ? "/wishlist" : "/") : path;
+  const isActive = (href: string) => (href === "/" ? section === "/" : section.startsWith(href));
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-5xl flex-col">
       <header className="sticky top-0 z-20 flex items-center justify-between border-b border-brass/10 bg-wood-950/55 backdrop-saturate-150 px-5 pt-[max(env(safe-area-inset-top),0.9rem)] pb-3 backdrop-blur-md">
-        <Link href="/" className="flex items-baseline gap-2">
+        <Link href="/" className="hit flex items-baseline gap-2">
           <span className="gilt text-[1.7rem] font-semibold leading-none">Mini-biblio</span>
           <span className="hidden italic text-parchment-mute text-sm sm:inline">ex libris</span>
         </Link>
@@ -33,6 +36,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={t.href}
                 href={t.href}
+                aria-current={isActive(t.href) ? "page" : undefined}
                 className={`px-3 py-1.5 ${isActive(t.href) ? "text-brass-light" : "text-parchment-dim hover:text-brass-light"}`}
               >
                 {t.label === "Biblio" ? "Bibliothèque" : t.label}
@@ -72,6 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={href}
                   href={href}
                   aria-label="Scanner un livre"
+                  aria-current={isActive(href) ? "page" : undefined}
                   className="btn-brass mx-auto -mt-7 flex h-16 w-16 items-center justify-center !rounded-full ring-4 ring-wood-950/70"
                 >
                   <Icon size={28} strokeWidth={1.8} />
@@ -80,6 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={href}
                   href={href}
+                  aria-current={isActive(href) ? "page" : undefined}
                   className={`flex flex-col items-center gap-0.5 py-1 text-[0.7rem] smallcaps transition-colors ${
                     isActive(href) ? "text-brass-light" : "text-parchment-mute hover:text-parchment-dim"
                   }`}

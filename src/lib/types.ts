@@ -2,7 +2,7 @@ export type Status = "wishlist" | "pile" | "en_cours" | "lu" | "abandonne";
 
 export const STATUSES: { id: Status; label: string; short: string }[] = [
   { id: "wishlist", label: "Wishlist", short: "Wishlist" },
-  { id: "pile", label: "Dans ma pile", short: "Ma pile" },
+  { id: "pile", label: "À lire", short: "À lire" },
   { id: "en_cours", label: "En cours", short: "En cours" },
   { id: "lu", label: "Lu", short: "Lus" },
   { id: "abandonne", label: "Abandonné", short: "Abandonnés" },

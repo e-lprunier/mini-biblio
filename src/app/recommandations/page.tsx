@@ -149,7 +149,7 @@ export default function RecommendationsPage() {
         // Pas enregistré : on remet la suggestion plutôt que de faire croire qu'elle est écartée.
         setRecs(before.recs);
         setSimilar(before.similar);
-        reportError("Impossible d'écarter ce livre pour l'instant. Réessayez.");
+        reportError("Impossible d'écarter ce livre pour l'instant. Réessaie.");
       }
     } else {
       try {
@@ -196,7 +196,7 @@ export default function RecommendationsPage() {
         {/* En-tête flottant */}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between bg-gradient-to-b from-wood-950/80 to-transparent px-4 pb-6 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:pt-3">
           <div>
-            <p className="gilt text-2xl leading-none">Pour toi</p>
+            <h1 className="gilt text-2xl leading-none">Pour toi</h1>
             {seeds && (seeds.authors.length > 0 || seeds.themes.length > 0) && (
               <p className="mt-1 max-w-[16rem] truncate text-xs italic text-parchment-mute">
                 D&apos;après {[...seeds.authors.slice(0, 3), ...seeds.themes.slice(0, 1)].join(", ")}
@@ -243,7 +243,7 @@ export default function RecommendationsPage() {
   );
 }
 
-/** Une recommandation plein écran, façon TikTok : tap = résumé, swipe = suivant. */
+/** Une recommandation plein écran, façon TikTok : toucher = résumé, glisser = suivant. */
 function FeedCard({
   r,
   first,
@@ -327,7 +327,7 @@ function FeedCard({
         <div className="pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)+18rem)] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center text-parchment-dim">
           <span className="mb-1 text-xs italic">Touche la couverture pour le résumé</span>
           <ChevronsUp className="animate-bounce" size={26} />
-          <span className="text-xs smallcaps">Swipe pour le suivant</span>
+          <span className="text-xs smallcaps">Glisse vers le haut pour le suivant</span>
         </div>
       )}
     </section>
@@ -348,7 +348,7 @@ function Action({ label, onClick, active, children }: { label: string; onClick: 
 function Intro({ children }: { children: React.ReactNode }) {
   return (
     <div className="rise mx-auto max-w-md py-12 text-center">
-      <p className="gilt text-4xl">Pour toi</p>
+      <h1 className="gilt text-4xl">Pour toi</h1>
       <p className="fleuron my-5 text-lg">❦</p>
       <p className="text-parchment-dim">{children}</p>
       <Link href="/ajouter" className="btn-brass mt-6 inline-block px-5 py-2.5">Ajouter un livre</Link>

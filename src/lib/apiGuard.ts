@@ -63,7 +63,7 @@ export async function guard(req: NextRequest, { name, limit, windowMs }: GuardOp
   const retryAfter = hit(`${name}:${who}`, limit, windowMs);
   if (retryAfter !== null) {
     return NextResponse.json(
-      { error: "Trop de requêtes, réessayez dans un instant" },
+      { error: "Trop de requêtes, réessaie dans un instant" },
       { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }

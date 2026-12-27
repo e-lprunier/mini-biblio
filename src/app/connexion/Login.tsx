@@ -72,7 +72,7 @@ export function Login() {
 
   return (
     <div className="rise mx-auto max-w-sm py-12">
-      <p className="gilt text-center text-5xl">Ex libris</p>
+      <h1 className="gilt text-center text-5xl">Ex libris</h1>
       <p className="mt-3 text-center italic text-parchment-dim">Ta bibliothèque, dans ta poche.</p>
       <p className="fleuron my-5 text-lg">❦</p>
       <div className="panel space-y-4 p-5">
@@ -166,7 +166,7 @@ export function Login() {
         </button>
       )}
       <p className="mt-6 text-center text-xs text-parchment-mute">
-        En continuant, vous acceptez les{" "}
+        En continuant, tu acceptes les{" "}
         <Link href="/conditions" className="underline underline-offset-2">conditions d&apos;utilisation</Link> et la{" "}
         <Link href="/confidentialite" className="underline underline-offset-2">politique de confidentialité</Link>.
       </p>

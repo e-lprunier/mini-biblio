@@ -30,5 +30,11 @@ export default function LibraryPage() {
 
   if (!ready) return <Loading />;
   if (books.length === 0) return <Empty />;
-  return mode === "liste" ? <ClassicLibrary onRoom={() => choose("piece")} /> : <Room books={books} onClassic={() => choose("liste")} />;
+  return (
+    <>
+      {/* Titre pour les lecteurs d'écran : la pièce et la liste n'en affichent pas */}
+      <h1 className="sr-only">Ma bibliothèque</h1>
+      {mode === "liste" ? <ClassicLibrary onRoom={() => choose("piece")} /> : <Room books={books} onClassic={() => choose("liste")} />}
+    </>
+  );
 }

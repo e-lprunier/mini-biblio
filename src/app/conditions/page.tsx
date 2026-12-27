@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage } from "@/components/LegalPage";
 
-export const metadata: Metadata = { title: "Conditions d'utilisation · Mini-biblio" };
+export const metadata: Metadata = { title: "Conditions d'utilisation" };
 
 export default function Conditions() {
   return (
