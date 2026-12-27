@@ -462,3 +462,18 @@ body::before {
   filter: blur(28px) brightness(0.6);
   transform: scale(1.1);
 }
+
+/* Mouvement réduit (réglage d'accessibilité du système) : animations et transitions quasi instantanées,
+   boucles arrêtées sur leur état final. Ne change rien pour les autres utilisateurs. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

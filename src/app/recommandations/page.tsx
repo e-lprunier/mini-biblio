@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsUp, Heart, Loader2, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
@@ -18,7 +18,8 @@ const CACHE = "mini-biblio:recos-cache";
 type Seeds = { authors: string[]; themes: string[]; hasLikes: boolean };
 
 export default function RecommendationsPage() {
-  const { books, ready, add, session } = useLibrary();
+  const { books, ready, add, session, reportError } = useLibrary();
+  const inflight = useRef<AbortController | null>(null);
   const [recs, setRecs] = useState<Recommendation[] | null>(null);
   const [similar, setSimilar] = useState<Recommendation[]>([]);
   const [seeds, setSeeds] = useState<Seeds | null>(null);
@@ -33,7 +34,8 @@ export default function RecommendationsPage() {
 
   const loadDismissed = useCallback(async (): Promise<string[]> => {
     if (isCloud && session) {
-      const { data } = await supabase().from("rec_dismissed").select("rec_key");
+      const { data, error } = await supabase().from("rec_dismissed").select("rec_key");
+      if (error) throw error; // sans cette liste, des livres écartés réapparaîtraient : on n'affiche rien de faux
       return (data ?? []).map((r: { rec_key: string }) => r.rec_key);
     }
     try {
@@ -57,17 +59,29 @@ export default function RecommendationsPage() {
           /* cache illisible */
         }
       }
+      // Un seul calcul à la fois : le précédent est annulé, sa réponse ne pourra pas écraser la nouvelle (F9).
+      inflight.current?.abort();
+      const ctrl = new AbortController();
+      inflight.current = ctrl;
       setLoading(true);
-      const dismissed = await loadDismissed();
-      const res = await apiFetch("/api/recommandations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          books: books.map(({ title, author, isbn, categories, status, rating }) => ({ title, author, isbn, categories, status, rating })),
-          dismissed,
-        }),
-      }).catch(() => null);
-      const r = res?.ok ? ((await res.json().catch(() => null)) as { recs?: Recommendation[]; seeds?: Seeds } | null) : null;
+      let r: { recs?: Recommendation[]; seeds?: Seeds } | null = null;
+      try {
+        const dismissed = await loadDismissed();
+        const res = await apiFetch("/api/recommandations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            books: books.map(({ title, author, isbn, categories, status, rating }) => ({ title, author, isbn, categories, status, rating })),
+            dismissed,
+          }),
+          signal: ctrl.signal,
+        });
+        if (res.ok) r = await res.json();
+      } catch {
+        r = null;
+      }
+      if (ctrl.signal.aborted) return; // remplacé par un calcul plus récent, ou page quittée
+      inflight.current = null;
       setLoading(false);
       if (!r) {
         // Échec ou refus (le message s'affiche en haut) : on garde ce qui est affiché et on ne met rien en cache.
@@ -85,15 +99,19 @@ export default function RecommendationsPage() {
     [books, fingerprint, loadDismissed],
   );
 
+  useEffect(() => () => inflight.current?.abort(), []);
+
   // Recommandations par similarité (niveau 2), calculées par le moteur Python
   useEffect(() => {
     if (!isCloud || !session) return;
+    let cancelled = false;
     supabase()
       .from("recommendations")
       .select("*")
       .order("score", { ascending: false })
       .limit(12)
-      .then(({ data }) =>
+      .then(({ data, error }) => {
+        if (cancelled || error) return; // en cas d'erreur, le flux garde les suggestions auteurs / thèmes
         setSimilar(
           (data ?? []).map((r: Record<string, unknown>) => ({
             key: r.rec_key as string,
@@ -110,8 +128,11 @@ export default function RecommendationsPage() {
             reason: (r.reason as string) ?? "",
             source: "similarite",
           })),
-        ),
-      );
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [session]);
 
   useEffect(() => {
@@ -119,10 +140,18 @@ export default function RecommendationsPage() {
   }, [ready, books.length, load]);
 
   async function dismiss(r: Recommendation) {
+    const before = { recs, similar };
     setRecs((xs) => xs?.filter((x) => x.key !== r.key) ?? null);
     setSimilar((xs) => xs.filter((x) => x.key !== r.key));
-    if (isCloud && session) await supabase().from("rec_dismissed").upsert({ rec_key: r.key });
-    else {
+    if (isCloud && session) {
+      const { error } = await supabase().from("rec_dismissed").upsert({ rec_key: r.key });
+      if (error) {
+        // Pas enregistré : on remet la suggestion plutôt que de faire croire qu'elle est écartée.
+        setRecs(before.recs);
+        setSimilar(before.similar);
+        reportError("Impossible d'écarter ce livre pour l'instant. Réessayez.");
+      }
+    } else {
       try {
         const cur = JSON.parse(localStorage.getItem(LOCAL_DISMISSED) ?? "[]");
         localStorage.setItem(LOCAL_DISMISSED, JSON.stringify([...cur, r.key]));
@@ -133,9 +162,19 @@ export default function RecommendationsPage() {
   }
 
   async function toWishlist(r: Recommendation) {
+    if (added.has(r.key)) return; // déjà ajouté : pas de doublon sur un double tap
     setAdded((s) => new Set(s).add(r.key));
     const { title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount } = r;
-    await add({ title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount, status: "wishlist", owned: false });
+    try {
+      await add({ title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount, status: "wishlist", owned: false });
+    } catch (e) {
+      setAdded((s) => {
+        const next = new Set(s);
+        next.delete(r.key);
+        return next;
+      });
+      reportError(e instanceof Error ? e.message : "Ajout à la wishlist impossible.");
+    }
   }
 
   if (!ready) return null;

@@ -22,19 +22,25 @@ export function PublicProfile() {
 
   useEffect(() => {
     if (!isCloud) return;
+    let cancelled = false; // changement de profil pendant le chargement : l'ancienne réponse est ignorée
+    const set = (s: State) => !cancelled && setState(s);
     (async () => {
       const sb = supabase();
       // Fonction SQL (migration 0002) : un profil privé n'y expose que son pseudo.
       const { data: found, error } = await sb.rpc("profile_lookup", { p_username: username.toLowerCase() });
-      if (error) return setState({ status: "error" }); // panne réseau ou base : ce n'est pas « introuvable »
+      if (error) return set({ status: "error" }); // panne réseau ou base : ce n'est pas « introuvable »
       const p = Array.isArray(found) ? found[0] : null;
-      if (!p) return setState({ status: "missing" });
+      if (!p) return set({ status: "missing" });
       const profile = fromProfileRow(p);
       const mine = !!profile.id && session?.user.id === profile.id;
-      if (!profile.isPublic && !mine) return setState({ status: "private", profile });
-      const { data: rows } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
-      setState({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)) });
+      if (!profile.isPublic && !mine) return set({ status: "private", profile });
+      const { data: rows, error: booksError } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
+      if (booksError) return set({ status: "error" }); // sinon on afficherait une bibliothèque vide à tort
+      set({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)) });
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [username, session?.user.id]);
 
   if (!isCloud) return <p className="py-20 text-center italic text-parchment-mute">Les profils publics nécessitent la synchronisation en ligne.</p>;

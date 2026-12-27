@@ -24,6 +24,8 @@ interface LibraryCtx {
   /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
   remove(id: string): Promise<boolean>;
   reload(): Promise<void>;
+  /** Affiche un message d'erreur dans le bandeau de l'app. */
+  reportError(msg: string): void;
 }
 
 const Ctx = createContext<LibraryCtx | null>(null);
@@ -57,7 +59,8 @@ export function statusPatch(book: Book, status: Status): Partial<Book> {
 export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const repo: BookRepo = useMemo(() => (isCloud ? new SupabaseRepo() : new LocalRepo()), []);
   const [books, setBooks] = useState<Book[]>([]);
-  const [ready, setReady] = useState(false);
+  /** Utilisateur à qui appartiennent `books` : tant qu'il diffère de l'utilisateur courant, on n'affiche rien (F5). */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [authChecked, setAuthChecked] = useState(!isCloud);
   const [error, setError] = useState<string | null>(null);
@@ -78,43 +81,60 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  /** Identifiant stable de l'utilisateur : ne change pas quand le jeton est rafraîchi (contrairement à `session`). */
+  const uid = isCloud ? (session?.user.id ?? null) : "local";
+  const loaded = uid !== null && loadedFor === uid;
+
+  // Redirection vers la connexion, séparée du chargement : changer de page ne recharge plus la bibliothèque (F1).
+  useEffect(() => {
+    if (isCloud && authChecked && !session && !isPublicPath(pathname)) router.replace("/connexion");
+  }, [authChecked, session, pathname, router]);
+
+  // Chargement : une fois par utilisateur (connexion, changement de compte), pas à chaque page ni à chaque jeton.
+  useEffect(() => {
+    if (!authChecked || !uid) return;
+    let cancelled = false; // une réponse tardive (compte précédent) ne doit rien écraser
+    repo
+      .list()
+      .then((list) => {
+        if (cancelled) return;
+        setBooks(list);
+        setError(null);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setBooks([]); // ne jamais laisser les livres d'un autre compte
+        setError(e instanceof Error ? e.message : "Erreur de chargement");
+      })
+      .finally(() => !cancelled && setLoadedFor(uid));
+    return () => {
+      cancelled = true;
+    };
+  }, [authChecked, uid, repo]);
+
   const reload = useCallback(async () => {
     try {
       setBooks(await repo.list());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur de chargement");
-    } finally {
-      setReady(true);
     }
   }, [repo]);
 
-  useEffect(() => {
-    if (!authChecked) return;
-    if (isCloud && !session) {
-      if (!isPublicPath(pathname)) router.replace("/connexion");
-      return;
-    }
-    repo
-      .list()
-      .then((b) => {
-        setBooks(b);
-        setError(null);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Erreur de chargement"))
-      .finally(() => setReady(true));
-  }, [authChecked, session, repo, pathname, router]);
-
   // Profil de l'utilisateur connecté
   useEffect(() => {
-    if (!isCloud || !session) return;
+    if (!isCloud || !uid) return;
+    let cancelled = false;
     supabase()
       .from("profiles")
       .select("*")
-      .eq("id", session.user.id)
+      .eq("id", uid)
       .single()
-      .then(({ data }) => data && setProfile(fromProfileRow(data as ProfileRow)));
-  }, [session]);
+      .then(({ data }) => !cancelled && data && setProfile(fromProfileRow(data as ProfileRow)));
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
 
   const saveProfile = useCallback(
     async (p: Partial<Profile>) => {
@@ -134,7 +154,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   // Enrichissement silencieux : résumé, couverture et thèmes manquants (une tentative par livre)
   useEffect(() => {
-    if (!ready || !books.length) return;
+    if (!loaded || !books.length) return;
     const KEY = "mini-biblio:enrichis";
     let tried: string[] = [];
     try {
@@ -144,42 +164,45 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     }
     const todo = books.filter((b) => b.isbn && !tried.includes(b.id) && (!b.summary || weakCover(b.coverUrl) || !b.categories.length)).slice(0, 25);
     if (!todo.length) return;
-    let cancelled = false;
+    const abort = new AbortController();
     (async () => {
-      for (const b of todo) {
-        if (cancelled) return;
-        let found;
-        try {
-          found = await lookupIsbn(b.isbn!);
-        } catch {
-          break; // refus de l'API (limite atteinte…) : ce livre et les suivants seront retentés plus tard
-        }
-        tried.push(b.id);
-        if (!found) continue;
-        const patch: Partial<Book> = {};
-        if (!b.summary && found.summary) patch.summary = found.summary;
-        if (weakCover(b.coverUrl) && found.coverUrl && !weakCover(found.coverUrl)) patch.coverUrl = found.coverUrl;
-        if (!b.categories.length && found.categories.length) patch.categories = found.categories;
-        if (Object.keys(patch).length) {
+      try {
+        for (const b of todo) {
+          if (abort.signal.aborted) return;
+          let found;
           try {
-            const saved = await repo.update(b.id, patch);
-            setBooks((xs) => xs.map((x) => (x.id === b.id ? saved : x)));
+            found = await lookupIsbn(b.isbn!, abort.signal);
           } catch {
-            /* on réessaiera une autre fois */
+            return; // annulé, ou refus de l'API (limite atteinte…) : ce livre et les suivants seront retentés plus tard
+          }
+          if (abort.signal.aborted) return;
+          tried.push(b.id);
+          if (!found) continue;
+          const patch: Partial<Book> = {};
+          if (!b.summary && found.summary) patch.summary = found.summary;
+          if (weakCover(b.coverUrl) && found.coverUrl && !weakCover(found.coverUrl)) patch.coverUrl = found.coverUrl;
+          if (!b.categories.length && found.categories.length) patch.categories = found.categories;
+          if (Object.keys(patch).length) {
+            try {
+              const saved = await repo.update(b.id, patch);
+              setBooks((xs) => xs.map((x) => (x.id === b.id ? saved : x)));
+            } catch {
+              /* on réessaiera une autre fois */
+            }
           }
         }
-      }
-      try {
-        localStorage.setItem(KEY, JSON.stringify(tried.slice(-2000)));
-      } catch {
-        /* stockage indisponible */
+      } finally {
+        // Même interrompue, la passe mémorise les livres déjà tentés : sinon elle repartirait de zéro en boucle (F8).
+        try {
+          localStorage.setItem(KEY, JSON.stringify(tried.slice(-2000)));
+        } catch {
+          /* stockage indisponible */
+        }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => abort.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- une passe par chargement de la bibliothèque
-  }, [ready, books.length, repo]);
+  }, [loaded, books.length, repo]);
 
   const add = useCallback(
     async (b: NewBook) => {
@@ -226,6 +249,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   );
 
   const dismissError = useCallback(() => setError(null), []);
+  const reportError = useCallback((msg: string) => setError(msg), []);
 
   // Refus de notre API (session expirée, limite atteinte) : on l'explique au lieu de laisser croire « rien trouvé ».
   useEffect(() => {
@@ -236,14 +260,16 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const signedOut = isCloud && !session;
   const value: LibraryCtx = {
-    ready: authChecked && (signedOut || ready),
+    ready: authChecked && (signedOut || loaded),
     mode: isCloud ? "cloud" : "local",
     session,
-    profile: signedOut ? null : profile,
+    // Profil et livres d'un autre compte (avant déconnexion) ne sont jamais exposés (F5).
+    profile: isCloud && profile?.id === uid ? profile : null,
     saveProfile,
-    books: signedOut ? [] : books,
+    books: loaded ? books : [],
     error,
     dismissError,
+    reportError,
     add,
     update,
     setStatus,
