@@ -48,6 +48,7 @@ __pycache__/
 .venv/
 venv/
 recos/eval-results.json
+recos/eval-cache/
 
 # secrets (par précaution)
 *.key
