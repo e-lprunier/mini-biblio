@@ -41,11 +41,13 @@ export function RoomScene({
       }
     >
       {/* ── La pièce (photo) ── */}
+      {/* Performance iPhone (F12) : le flou n'est plus animé (il s'applique d'un coup, sous le gros plan qui apparaît en fondu),
+          l'assombrissement est un voile animé en opacité, et lampe et poussière s'arrêtent pendant le gros plan. */}
       <div
-        className="room-scene"
+        className={`room-scene${close ? " still" : ""}`}
         style={{
           transform: focus ? CAMERA[focus] : undefined,
-          filter: close ? "blur(2.5px) brightness(.62)" : "none",
+          filter: close ? "blur(2.5px)" : "none",
         }}
       >
         <RoomPhoto breathing={!focus} />
@@ -53,6 +55,7 @@ export function RoomScene({
         <DustMotes />
         <RoomHotspots wishlistCount={wishlistCount} ownedCount={ownedCount} onApproach={onApproach} />
         <TableBooks reading={reading} onPick={onPick} />
+        <div className={`room-veil${close ? " on" : ""}`} aria-hidden />
       </div>
     </div>
   );

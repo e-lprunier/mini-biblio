@@ -258,9 +258,23 @@ body::before {
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
-  transition: transform 1s cubic-bezier(0.65, 0, 0.25, 1), filter 0.6s ease;
+  transition: transform 1s cubic-bezier(0.65, 0, 0.25, 1); /* le flou n'est pas animé : trop coûteux sur Safari iOS */
   will-change: transform;
 }
+/* Assombrissement du gros plan : voile noir animé en opacité (calculé par le GPU), au lieu d'un filtre
+   brightness() animé. Noir à 38 % = couleurs × 0,62 : rendu identique à brightness(.62). */
+.room-veil {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+.room-veil.on { opacity: 0.38; }
+/* Pendant le gros plan, la pièce est floutée derrière les rayons : inutile de recalculer le flou à chaque image */
+.room-scene.still .room-lamplight,
+.room-scene.still .room-dust span { animation-play-state: paused; }
 .room-photo { position: absolute; inset: 0; }
 /* Respiration très lente de la caméra au repos : la pièce n'est jamais figée */
 .room-photo.breathing { animation: breathe 22s ease-in-out infinite; }
