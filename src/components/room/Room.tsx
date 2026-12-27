@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { LayoutGrid } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { LayoutGrid, X } from "lucide-react";
 import type { Book } from "@/lib/types";
+import { BookCover } from "@/components/BookCover";
 import { useImmersive } from "@/lib/useImmersive";
 import { BookReveal } from "./BookReveal";
 import { Closeup } from "./Closeup";
@@ -23,6 +24,7 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
   const [hint, dismissHint] = useHintOnce();
   const [picked, setPicked] = useState<Picked | null>(null);
   const pickedEl = useRef<HTMLElement | null>(null);
+  const [othersFrom, setOthersFrom] = useState<HTMLElement | null>(null);
 
   // Écran immersif : le bandeau de l'app est masqué tant que la pièce est affichée (mobile)
   useImmersive();
@@ -72,14 +74,84 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
         reading={reading}
         onApproach={onApproach}
         onPick={pick}
+        onOthers={setOthersFrom}
       />
 
       {focus && (
         <Closeup side={focus} visible={close} wishlist={wishlist} sections={sections} onBack={back} onPick={pick} />
       )}
 
+      {othersFrom && (
+        <OthersPanel
+          books={reading.slice(1)}
+          onClose={() => {
+            othersFrom.focus();
+            setOthersFrom(null);
+          }}
+          onPick={(book, rect) => {
+            const from = othersFrom;
+            setOthersFrom(null);
+            from.focus(); // le focus reviendra sur le livre rouge à la fermeture de la fiche
+            pick(book, rect, from);
+          }}
+        />
+      )}
+
       {hint && !focus && <RoomHint />}
       {picked && <BookReveal key={picked.book.id} book={picked.book} from={picked.rect} onClose={putBack} />}
+    </div>
+  );
+}
+
+/** Les autres lectures en cours, derrière le livre rouge de la table. */
+function OthersPanel({ books, onClose, onPick }: { books: Book[]; onClose: () => void; onPick: (book: Book, rect: DOMRect) => void }) {
+  const first = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    first.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/45 p-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] sm:items-center sm:pb-3" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="others-title"
+        className="panel rise w-full max-w-sm space-y-3 p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="others-title" className="font-display text-xl text-parchment">
+            Aussi en cours
+          </h2>
+          <button onClick={onClose} aria-label="Fermer" className="flex h-11 w-11 items-center justify-center text-parchment-mute hover:text-parchment">
+            <X size={18} />
+          </button>
+        </div>
+        <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
+          {books.map((b, i) => (
+            <li key={b.id}>
+              <button
+                ref={i === 0 ? first : undefined}
+                onClick={(e) => onPick(b, e.currentTarget.getBoundingClientRect())}
+                className="flex min-h-11 w-full items-center gap-3 rounded-md p-1.5 text-left hover:bg-brass/10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-brass"
+              >
+                <BookCover book={b} className="w-10 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block leading-tight text-parchment line-clamp-2">{b.title}</span>
+                  {b.author && <span className="block text-sm italic text-parchment-mute line-clamp-1">{b.author}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }

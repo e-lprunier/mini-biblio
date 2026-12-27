@@ -1,14 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Book } from "@/lib/types";
-import { spineColor } from "@/components/Shelf";
 import { SPOTS, CAMERA, plural, type Side } from "./constants";
 import type { SceneSize } from "./useSceneFit";
 
 type Pick = (book: Book, rect: DOMRect, el: HTMLElement) => void;
 
-/** La pièce : la photo, sa lumière, les deux bibliothèques tactiles et la table des lectures en cours. */
+/** La pièce : la photo, sa lumière, les deux bibliothèques tactiles et les livres peints de la table, qui portent les lectures en cours. */
 export function RoomScene({
   scene,
   focus,
@@ -18,6 +17,7 @@ export function RoomScene({
   reading,
   onApproach,
   onPick,
+  onOthers,
 }: {
   scene: SceneSize | null;
   focus: Side | null;
@@ -27,6 +27,7 @@ export function RoomScene({
   reading: Book[];
   onApproach: (side: Side) => void;
   onPick: Pick;
+  onOthers: (el: HTMLElement) => void;
 }) {
   return (
     <div
@@ -55,7 +56,7 @@ export function RoomScene({
         <LampLight />
         <DustMotes />
         <RoomHotspots scene={scene} wishlistCount={wishlistCount} ownedCount={ownedCount} onApproach={onApproach} />
-        <TableBooks reading={reading} onPick={onPick} />
+        <TableReading reading={reading} onPick={onPick} onOthers={onOthers} />
         <div className={`room-veil${close ? " on" : ""}`} aria-hidden />
       </div>
     </div>
@@ -178,74 +179,94 @@ function RoomHotspots({
   ));
 }
 
-/** Lecture en cours : livres en volume posés sur le plateau de la table */
-function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
-  if (reading.length === 0) return null;
+const GLOW_KEY = "mini-biblio:table-visites";
+const GLOW_VISITS = 3;
+
+/** Visite comptée une seule fois par chargement de l'app (pas à chaque retour depuis la vue liste). */
+let glowThisLoad: boolean | null = null;
+
+/** Lueur sur le livre ouvert : seulement lors des 3 premières visites où un livre est en cours. */
+function useFirstVisitsGlow(active: boolean) {
+  const [glow, setGlow] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    if (glowThisLoad === null) {
+      try {
+        const n = Number(localStorage.getItem(GLOW_KEY) ?? 0) + 1;
+        localStorage.setItem(GLOW_KEY, String(n));
+        glowThisLoad = n <= GLOW_VISITS;
+      } catch {
+        glowThisLoad = false; // stockage indisponible : pas de lueur
+      }
+    }
+    if (glowThisLoad) queueMicrotask(() => setGlow(true));
+  }, [active]);
+  return glow;
+}
+
+const box = (s: { left: number; top: number; width: number; height: number }) => ({
+  left: `${s.left}%`,
+  top: `${s.top}%`,
+  width: `${s.width}%`,
+  height: `${s.height}%`,
+});
+
+/** Lectures en cours : le livre ouvert peint sur la table porte la plus récente, le livre rouge les autres. */
+function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: Pick; onOthers: (el: HTMLElement) => void }) {
+  const current = reading[0];
+  const others = reading.length - 1;
+  const glow = useFirstVisitsGlow(!!current);
+  const { openBook, spine, table } = SPOTS;
+
+  // Sous la table, assez bas pour laisser pendre l'étiquette du marque-page
+  const label = { left: `${table.left + table.width / 2}%`, top: "78.5%" };
+  if (!current)
+    return (
+      <span className="room-label" style={label}>
+        Aucune lecture en cours
+      </span>
+    );
+
   return (
     <>
-      <div
-        className="table-plane"
-        style={{
-          left: "25%",
-          width: "48%",
-          top: "61.1%",
-          height: "10.2%",
-        }} /* plateau mesuré sur la photo : x 25–73 %, y 67,6–71,3 % */
-      >
-        {reading.slice(0, 5).map((b, i) => {
-          const color = spineColor(b.title);
-          // Une seule pile, à gauche de la table : la photo garde son livre ouvert et son livre rouge.
-          // Chaque livre déborde un peu de celui du dessous, avec un angle différent, comme une vraie pile.
-          return (
-            <button
-              key={b.id}
-              aria-label={`En cours : ${b.title}`}
-              className="book3d"
-              style={{
-                width: "23%",
-                left: `${9 + [0, 2.5, -1.5, 3, 0.5][i]}%`,
-                top: `${8 - [0, 3, 5, 8, 10][i]}%`,
-                zIndex: i,
-                ["--z" as string]: `${i * 9}px`, // = épaisseur : les livres se touchent
-                ["--rot" as string]: `${[-12, -4, -15, -7, -10][i]}deg`,
-                ["--lx" as string]: "75%", // le reflet vient du côté de la lampe
-                ["--leather" as string]: color,
-              }}
-              onClick={(e) =>
-                onPick(
-                  b,
-                  e.currentTarget.getBoundingClientRect(),
-                  e.currentTarget,
-                )
-              }
-            >
-              <span className={i === 0 ? "shadow" : "shadow on-book"} />
-              <span className="front" />
-              <span
-                className={b.coverUrl ? "cover has-img" : "cover"}
-                style={{
-                  backgroundImage: b.coverUrl
-                    ? `url("${b.coverUrl}")`
-                    : undefined,
-                  backgroundColor: color,
-                }}
-              >
-                {!b.coverUrl && <span className="title">{b.title}</span>}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <span
-        className="room-label"
-        style={{
-          left: `${SPOTS.table.left + SPOTS.table.width / 2}%`,
-          top: `${SPOTS.table.top + 5.5}%`,
-        }}
-      >
+      <span className="room-label" style={label}>
         En cours
         <span className="room-count">{plural(reading.length)}</span>
       </span>
+      <button
+        aria-label={`En cours : ${current.title}`}
+        className="table-spot"
+        style={box(openBook)}
+        onClick={(e) => onPick(current, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
+      >
+        {glow && <span className="table-glow" aria-hidden />}
+        {/* Marque-page : un ruban doré glissé dans la reliure, et son étiquette de papier */}
+        <span
+          className="bookmark"
+          aria-hidden
+          style={{
+            left: `${((spine.x - openBook.left) / openBook.width) * 100}%`,
+            top: `${((spine.y - openBook.top) / openBook.height) * 100}%`,
+          }}
+        >
+          <span className="bookmark-ribbon" />
+          <span className="bookmark-tag">{current.title}</span>
+        </span>
+      </button>
+
+      {others > 0 && (
+        <button
+          aria-label={`Autres lectures en cours (${others})`}
+          aria-haspopup="dialog"
+          className="table-spot"
+          style={box(SPOTS.redBook)}
+          onClick={(e) => onOthers(e.currentTarget)}
+        >
+          <span className="table-more" aria-hidden>
+            + {others} autre{others > 1 ? "s" : ""}
+          </span>
+        </button>
+      )}
     </>
   );
 }
