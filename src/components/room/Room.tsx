@@ -56,9 +56,10 @@ export function Room({ books, onClassic }: { books: Book[]; onClassic: () => voi
         <button
           onClick={onClassic}
           aria-label="Vue liste et recherche"
-          className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full bg-black/35 text-brass-light ring-1 ring-brass/30 backdrop-blur-md transition hover:bg-black/50 sm:top-3"
+          className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex h-11 -translate-x-1/2 items-center justify-center gap-1.5 rounded-full px-4 bg-black/35 text-brass-light ring-1 ring-brass/30 backdrop-blur-md transition hover:bg-black/50 sm:top-3"
         >
-          <LayoutGrid size={18} />
+          <LayoutGrid size={17} />
+          <span className="smallcaps text-[0.8rem] tracking-[0.12em]">Liste</span>
         </button>
       )}
 

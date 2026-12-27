@@ -40,7 +40,7 @@ export function BookDetail() {
       {book.status === "wishlist" ? (
         <Link href="/wishlist" className="hit inline-block py-2 text-sm text-brass">← Wishlist</Link>
       ) : (
-        <Link href="/" className="hit inline-block py-2 text-sm text-brass">← Bibliothèque</Link>
+        <Link href="/" className="hit inline-block py-2 text-sm text-brass">← Biblio</Link>
       )}
 
       <header className="flex flex-col gap-6 sm:flex-row">
@@ -61,7 +61,7 @@ export function BookDetail() {
             </div>
           )}
           <div className="mt-4 flex justify-center sm:justify-start">
-            <Stars value={book.rating} onChange={(rating) => update(book.id, { rating })} size={28} />
+            <Stars value={book.rating} onChange={(rating) => update(book.id, { rating })} size={36} />
           </div>
         </div>
       </header>

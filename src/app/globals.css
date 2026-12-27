@@ -11,6 +11,8 @@
 
   --color-leather: #7a2328;
   --color-leather-light: #9b3a3c;
+  /* Texte d'erreur : rouge clair, contraste ≥ 5,5:1 sur les fonds bois (leather-light n'atteint que 2,5:1) */
+  --color-alert: #d98377;
   --color-bottle: #23412f;
   --color-bottle-light: #33604a;
   --color-navy: #1e2d45;

@@ -50,7 +50,7 @@ export function DeleteAccount() {
 
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delete-title">
-      <h2 id="delete-title" className="font-semibold text-leather-light">Supprimer mon compte</h2>
+      <h2 id="delete-title" className="font-semibold text-alert">Supprimer mon compte</h2>
       <p className="text-sm text-parchment-dim">
         Ton compte, ton profil, tous tes livres, tes avis et tes recommandations seront effacés immédiatement. C&apos;est
         définitif : rien ne pourra être récupéré. Ton lien de profil public cessera de fonctionner.
@@ -69,7 +69,7 @@ export function DeleteAccount() {
         />
       </label>
       {error && (
-        <p id="delete-error" role="alert" className="text-sm text-leather-light">
+        <p id="delete-error" role="alert" className="text-sm text-alert">
           {error}
         </p>
       )}
