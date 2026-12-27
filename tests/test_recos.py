@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
+import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recos"))
 
@@ -11,7 +13,9 @@ from minibiblio_recos import run
 from minibiblio_recos.candidates import Candidate, keywords
 from minibiblio_recos.engine import Liked, book_weight, profile, rank, unit
 from minibiblio_recos.evaluate import leave_one_out
-from minibiblio_recos.text import core_title, isbn13, rec_key
+from minibiblio_recos.candidates import GoogleBooks
+from minibiblio_recos.supabase import Supabase
+from minibiblio_recos.text import CHUNK_CHARS, MAX_CHUNKS, book_chunks, core_title, isbn13, rec_key
 
 
 def v(*xs):
@@ -86,12 +90,17 @@ class FakeGB:
 class FakeSB:
     def __init__(self):
         self.inserted = []
+        self.calls = []  # ordre des écritures
 
-    def delete(self, *a, **k):
-        pass
+    def delete(self, table, **filters):
+        self.calls.append(("delete", table, filters))
 
     def insert(self, table, rows):
+        self.calls.append(("insert", table, len(rows)))
         self.inserted += rows
+
+    def update(self, table, match, values):
+        self.calls.append(("update", table, match, values))
 
 
 def test_pipeline_end_to_end_with_fakes():
@@ -124,3 +133,169 @@ def test_leave_one_out_beats_random():
     distractors = np.stack([unit(rng.normal(size=3).astype(np.float32)) for _ in range(200)])
     res = leave_one_out({"u": books}, distractors, n_distractors=99)
     assert res["hit_rate@10"] > res["random_hit_rate@10"]
+
+
+# ───────── P6 : texte découpé pour être lu en entier par le modèle ─────────
+
+def test_book_chunks_short_and_empty():
+    assert book_chunks("Dune", "Frank Herbert", ["SF"], None) == ["Dune. par Frank Herbert. SF"]
+    assert book_chunks("Dune", "", [], "Une planète désertique.") == ["Dune. Une planète désertique."]
+
+
+def test_book_chunks_long_summary_is_split_at_sentences():
+    sentence = "Paul Atréides découvre Arrakis et ses vers des sables géants. "
+    chunks = book_chunks("Dune", "Frank Herbert", ["SF"], sentence * 40)
+    assert len(chunks) == MAX_CHUNKS
+    for c in chunks:
+        assert c.startswith("Dune. par Frank Herbert. SF. ")
+        assert len(c) - len("Dune. par Frank Herbert. SF. ") <= CHUNK_CHARS
+        assert c.endswith(".")  # coupé en fin de phrase
+
+
+def test_book_chunks_very_long_sentence_is_cut_at_spaces():
+    chunks = book_chunks("T", "", [], "mot " * 300)
+    assert all(len(c) <= CHUNK_CHARS + 3 for c in chunks) and all(not c.endswith("mo") for c in chunks)
+
+
+def test_embed_averages_chunks_and_normalizes():
+    emb = FakeEmbedder()
+    out = emb.embed([["politique"], ["politique", "espion"]])
+    assert out.shape == (2, 3)
+    assert np.allclose(np.linalg.norm(out, axis=1), 1)
+    assert out[1][1] > out[0][1]  # le 2e morceau (espionnage) compte dans le vecteur du livre
+
+
+# ───────── P5 : un vecteur d'une autre version est recalculé ─────────
+
+def test_embed_books_recomputes_missing_and_outdated_vectors():
+    sb = FakeSB()
+    books = [
+        {"id": "a", "title": "A", "author": "", "categories": [], "summary": "politique", "embedding": [1, 0, 0], "embedding_model": run.EMBEDDING_VERSION},
+        {"id": "b", "title": "B", "author": "", "categories": [], "summary": "espion", "embedding": [1, 0, 0], "embedding_model": "ancien-modele"},
+        {"id": "c", "title": "C", "author": "", "categories": [], "summary": None, "embedding": None, "embedding_model": None},
+    ]
+    run.embed_books(sb, FakeEmbedder(), books, dry_run=False)
+    updated = {c[2]["id"]: c[3] for c in sb.calls if c[0] == "update"}
+    assert set(updated) == {"b", "c"}
+    assert all(v["embedding_model"] == run.EMBEDDING_VERSION for v in updated.values())
+    assert books[0]["embedding"] == [1, 0, 0]  # à jour : inchangé
+
+
+# ───────── P7 : on écrit les nouvelles recos avant d'effacer les anciennes ─────────
+
+def _books(emb):
+    books = [
+        {"id": "1", "title": "Le Prince", "author": "Nicolas Machiavel", "isbn": None, "categories": [], "summary": "politique pouvoir", "status": "lu", "rating": 5},
+        {"id": "2", "title": "Livre de cuisine", "author": "Z", "isbn": None, "categories": [], "summary": "cuisine", "status": "lu", "rating": 1},
+    ]
+    for b, vec in zip(books, emb.encode([b["summary"] for b in books])):
+        b["embedding"] = vec
+    return books
+
+
+def test_recos_are_upserted_before_stale_ones_are_deleted():
+    emb, sb = FakeEmbedder(), FakeSB()
+    run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False, now="2026-12-27T03:23:00+00:00")
+    assert [c[0] for c in sb.calls] == ["insert", "delete"]
+    assert sb.calls[1][2] == {"user_id": "eq.u1", "computed_at": "lt.2026-12-27T03:23:00+00:00"}
+    assert all(r["computed_at"] == "2026-12-27T03:23:00+00:00" for r in sb.inserted)
+
+
+def test_failed_insert_keeps_previous_recos():
+    class FailingSB(FakeSB):
+        def insert(self, table, rows):
+            raise requests.HTTPError("500")
+
+    emb, sb = FakeEmbedder(), FailingSB()
+    with pytest.raises(requests.HTTPError):
+        run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False)
+    assert not any(c[0] == "delete" for c in sb.calls)
+
+
+# ───────── P8 : un lecteur en erreur n'arrête pas les autres ─────────
+
+def test_one_failing_reader_does_not_stop_the_others():
+    class FlakyGB(FakeGB):
+        def search(self, q, max_results=20):
+            if "cuisine" in q or self.fail:
+                raise requests.ConnectionError("réseau")
+            return super().search(q, max_results)
+
+    emb, sb = FakeEmbedder(), FakeSB()
+    gb = FlakyGB()
+    gb.fail = False
+    good = _books(emb)
+    bad = [dict(b, id="x" + b["id"]) for b in good]
+
+    calls = []
+    original = run.candidates_for
+
+    def candidates_for(user_books, gb_):
+        calls.append(user_books[0]["id"])
+        gb_.fail = user_books[0]["id"].startswith("x")
+        return original(user_books, gb_)
+
+    run.candidates_for = candidates_for
+    try:
+        total, failed = run.recommend_all({"bad": bad, "good": good}, {}, gb, emb, sb, dry_run=False)
+    finally:
+        run.candidates_for = original
+    assert failed == ["bad"]
+    assert total > 0 and calls == ["x1", "1"]
+    assert {c[2]["user_id"] for c in sb.calls if c[0] == "delete"} == {"eq.good"}
+
+
+class FakeResponse:
+    def __init__(self, status, payload=None):
+        self.status_code, self.payload = status, payload or {}
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses, self.requests = list(responses), []
+
+    def get(self, url, **kw):
+        self.requests.append(kw)
+        r = self.responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+ITEM = {"volumeInfo": {"title": "Le mage du Kremlin", "authors": ["Giuliano da Empoli"], "language": "fr", "description": "x" * 200}}
+
+
+def test_google_books_failure_is_raised_and_not_cached():
+    gb = GoogleBooks(key="k")
+    gb.s = FakeSession([requests.exceptions.RetryError("429 x5"), FakeResponse(200, {"items": [ITEM]})])
+    with pytest.raises(requests.exceptions.RetryError):
+        gb.search("espion")
+    assert [c.title for c in gb.search("espion")] == ["Le mage du Kremlin"]  # retentée, pas de [] en cache
+
+
+def test_google_books_bad_query_is_empty_not_an_error():
+    gb = GoogleBooks(key="k")
+    gb.s = FakeSession([FakeResponse(400)])
+    assert gb.search('subject:""') == [] and gb.search('subject:""') == []
+    assert len(gb.s.requests) == 1  # mis en cache : la requête est définitivement invalide
+
+
+def test_clients_retry_transient_errors():
+    for s in (GoogleBooks(key="k").s, Supabase(url="https://x.supabase.co", key="sb_secret_x").s):
+        retry = s.get_adapter("https://example.com").max_retries
+        assert retry.total >= 3 and 429 in retry.status_forcelist and 503 in retry.status_forcelist
+
+
+def test_supabase_select_pages_in_a_stable_order():
+    sb = Supabase(url="https://x.supabase.co", key="sb_secret_x")
+    sb.s = FakeSession([FakeResponse(200, [{"id": i} for i in range(1000)]), FakeResponse(200, [{"id": 1000}])])
+    assert len(sb.select("books", "id")) == 1001
+    assert all(r["params"]["order"] == "id" for r in sb.s.requests)
+    assert [r["headers"]["Range"] for r in sb.s.requests] == ["0-999", "1000-1999"]

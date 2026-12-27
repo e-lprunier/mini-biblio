@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from dataclasses import dataclass, field
 
-import requests
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from .http import session_with_retry
 from .text import normalize
 
 API = "https://www.googleapis.com/books/v1/volumes"
@@ -85,21 +84,23 @@ class GoogleBooks:
         self.key = key or os.environ.get("GOOGLE_BOOKS_API_KEY")
         self.cache: dict[str, list[Candidate]] = {}
         self.calls = 0
+        self.s = session_with_retry()
 
     def search(self, q: str, max_results: int = 20) -> list[Candidate]:
+        """Candidats pour une requête. Lève une exception si Google Books reste indisponible après
+        les nouvelles tentatives : un échec n'est ni mis en cache ni confondu avec « aucun résultat »."""
         if q in self.cache:
             return self.cache[q]
         params = {"q": q, "maxResults": max_results, "printType": "books", "langRestrict": "fr"}
         if self.key:
             params["key"] = self.key
-        for attempt in range(3):
-            r = requests.get(API, params=params, timeout=20)
-            self.calls += 1
-            if r.status_code == 429:
-                time.sleep(2 * (attempt + 1))
-                continue
-            break
-        items = r.json().get("items", []) if r.ok else []
+        self.calls += 1
+        r = self.s.get(API, params=params, timeout=20)  # RetryError / ConnectionError si l'échec persiste
+        if r.status_code == 400:
+            items = []  # requête refusée (syntaxe) : définitivement sans résultat
+        else:
+            r.raise_for_status()
+            items = r.json().get("items", [])
         out = [c for c in (_from_item(i) for i in items) if c]
         for c in out:
             c.queries.add(q)
