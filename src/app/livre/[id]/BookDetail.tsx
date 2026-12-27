@@ -12,6 +12,8 @@ import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { BookCover } from "@/components/BookCover";
 import { StatusPicker } from "@/components/StatusPicker";
 import { ProgressEditor } from "@/components/ReadingProgress";
+import { Quotes } from "@/components/Quotes";
+import { LoanBox } from "@/components/LoanBox";
 import { Stars } from "@/components/Stars";
 import { BuyLinks } from "@/components/BuyLinks";
 
@@ -78,6 +80,7 @@ export function BookDetail() {
           />
           Je le possède
         </label>
+        {book.owned && book.status !== "wishlist" && <LoanBox book={book} />}
         {showDates && (
           <div className="grid grid-cols-2 gap-3">
             <label className="text-sm text-parchment-mute">
@@ -119,6 +122,8 @@ export function BookDetail() {
         <h2 className="smallcaps mb-2 text-brass">Mon avis</h2>
         <ReviewBox key={book.id} initial={book.review ?? ""} onSave={(review) => update(book.id, { review })} />
       </section>
+
+      <Quotes key={book.id} book={book} />
 
       <p className="fleuron text-lg">❦</p>
 
@@ -177,7 +182,7 @@ function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | 
         rows={4}
         aria-label="Mon avis"
         aria-describedby="review-state"
-        placeholder="Ce que j'en ai pensé, une citation à retenir…"
+        placeholder="Ce que j'en ai pensé…"
         className="field resize-y leading-relaxed"
       />
       <p id="review-state" role="status" className="mt-1 h-5 px-1 text-sm italic text-parchment-mute">
