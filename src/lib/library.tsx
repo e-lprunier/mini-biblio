@@ -100,6 +100,14 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setAuthChecked(true)); // sinon l'app resterait bloquée sur l'écran de chargement
     const { data: sub } = sb.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      // Appareil partagé : à la déconnexion, on oublie les caches de la session (recommandations, invitation…).
+      if (event === "SIGNED_OUT") {
+        try {
+          for (const k of Object.keys(sessionStorage)) if (k.startsWith("mini-biblio:")) sessionStorage.removeItem(k);
+        } catch {
+          /* stockage indisponible */
+        }
+      }
       // Lien « mot de passe oublié » arrivé ailleurs que sur /mot-de-passe (adresse de retour non autorisée → page d'accueil) :
       // on y renvoie quand même, sinon le lecteur serait connecté sans avoir choisi de nouveau mot de passe.
       if (event === "PASSWORD_RECOVERY" && window.location.pathname !== "/mot-de-passe") window.location.replace("/mot-de-passe");
