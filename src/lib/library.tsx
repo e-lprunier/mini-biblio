@@ -48,7 +48,7 @@ export const UNDO_MS = 5000;
 const Ctx = createContext<LibraryCtx | null>(null);
 
 /** Pages accessibles sans être connecté. */
-const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/u/", "/invitation/", "/confidentialite", "/conditions"];
+const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/confirmer", "/u/", "/invitation/", "/confidentialite", "/conditions"];
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
 
 type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean; invite_code?: string | null; reading_goal?: number | null };

@@ -1,0 +1,2 @@
+# Scripts shell toujours en fins de ligne Unix, même sur Windows : sinon Git Bash refuse de lancer scripts/restaurer.sh.
+*.sh text eol=lf

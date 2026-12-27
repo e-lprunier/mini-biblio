@@ -1,0 +1,110 @@
+name: Test de la sauvegarde et de la restauration
+
+# Preuve que la procédure du README marche : une base Supabase locale jetable (migrations du dépôt + données de test)
+# est sauvegardée avec scripts/sauvegarde.sh, puis restaurée avec scripts/restaurer.sh dans une seconde base neuve.
+# Aucun secret : clé gpg et bases sont créées pour le test et disparaissent avec le runner.
+on:
+  pull_request:
+    paths:
+      - scripts/sauvegarde.sh
+      - scripts/restaurer.sh
+      - scripts/empreinte.sql
+      - .github/workflows/sauvegarde.yml
+      - .github/workflows/sauvegarde-test.yml
+      - supabase/migrations/**
+  push:
+    branches-ignore: [main]
+    paths:
+      - scripts/sauvegarde.sh
+      - scripts/restaurer.sh
+      - scripts/empreinte.sql
+      - .github/workflows/sauvegarde.yml
+      - .github/workflows/sauvegarde-test.yml
+      - supabase/migrations/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      # Services inutiles au test (seuls Postgres, Auth et Storage comptent pour la sauvegarde)
+      EXCLUDE: studio,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.8.0
+
+      - name: psql récent (comprend les sauvegardes de pg_dump 17)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Base source (migrations du dépôt + données de test)
+        run: |
+          mkdir "$RUNNER_TEMP/source" && cd "$RUNNER_TEMP/source"
+          supabase init --yes
+          cp -r "$GITHUB_WORKSPACE/supabase/migrations" supabase/
+          supabase start -x "$EXCLUDE"
+          psql "$DB" -v ON_ERROR_STOP=1 -q <<'SQL'
+            insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+                                    created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+            values
+              ('00000000-0000-0000-0000-000000000000', 'a0000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated',
+               'alice@example.invalid', extensions.crypt('motdepasse-test', extensions.gen_salt('bf')), now(), now(), now(),
+               '{"provider":"email","providers":["email"]}', '{}'),
+              ('00000000-0000-0000-0000-000000000000', 'b0000000-0000-4000-8000-000000000002', 'authenticated', 'authenticated',
+               'bob@example.invalid', extensions.crypt('motdepasse-test', extensions.gen_salt('bf')), now(), now(), now(),
+               '{"provider":"email","providers":["email"]}', '{}');
+            insert into public.books (user_id, title, author, status) values
+              ('a0000000-0000-4000-8000-000000000001', 'Dune', 'Frank Herbert', 'en_cours'),
+              ('a0000000-0000-4000-8000-000000000001', 'Sapiens', 'Yuval Noah Harari', 'lu'),
+              ('b0000000-0000-4000-8000-000000000002', 'Les Rois maudits', 'Maurice Druon', 'pile');
+          SQL
+
+      - name: Empreinte de la base source
+        run: |
+          psql "$DB" -tA -v ON_ERROR_STOP=1 -f scripts/empreinte.sql > "$RUNNER_TEMP/avant.txt"
+          cat "$RUNNER_TEMP/avant.txt"
+
+      - name: Sauvegarde (vrai script, clé jetable)
+        run: |
+          gpg --batch --passphrase '' --quick-gen-key 'Test sauvegarde <test@example.invalid>' default default never
+          export BACKUP_GPG_PUBLIC_KEY="$(gpg --armor --export test@example.invalid)"
+          # Sans clé publique : refus, et aucun fichier produit.
+          if BACKUP_GPG_PUBLIC_KEY= SUPABASE_DB_URL="$DB" bash scripts/sauvegarde.sh "$RUNNER_TEMP/sans-cle.gpg"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/sans-cle.gpg"
+          SUPABASE_DB_URL="$DB" bash scripts/sauvegarde.sh "$RUNNER_TEMP/test.tar.gz.gpg"
+          # Rien de lisible dans le fichier : ni adresse, ni titre, ni schéma.
+          if grep -aqE 'alice@example|Rois maudits|CREATE TABLE' "$RUNNER_TEMP/test.tar.gz.gpg"; then echo "Contenu en clair !"; exit 1; fi
+
+      - name: Arrêt de la base source, démarrage d'une base neuve
+        run: |
+          (cd "$RUNNER_TEMP/source" && supabase stop --no-backup)
+          mkdir "$RUNNER_TEMP/cible" && cd "$RUNNER_TEMP/cible"
+          supabase init --yes
+          supabase start -x "$EXCLUDE"
+          test "$(psql "$DB" -tAc "select to_regclass('public.books') is null")" = "t"
+
+      - name: Restauration (procédure du README)
+        run: RESTORE_DB_URL="$DB" bash scripts/restaurer.sh "$RUNNER_TEMP/test.tar.gz.gpg"
+
+      - name: La base restaurée est identique
+        run: |
+          psql "$DB" -tA -v ON_ERROR_STOP=1 -f scripts/empreinte.sql > "$RUNNER_TEMP/apres.txt"
+          diff "$RUNNER_TEMP/avant.txt" "$RUNNER_TEMP/apres.txt"
+          echo "Identique."
+
+      - name: Une seconde restauration sur la même base est refusée
+        run: |
+          if RESTORE_DB_URL="$DB" bash scripts/restaurer.sh "$RUNNER_TEMP/test.tar.gz.gpg"; then exit 1; fi
+          echo "Refusée, comme prévu."

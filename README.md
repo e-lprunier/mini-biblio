@@ -61,6 +61,10 @@ npm run dev        # http://localhost:3000 (mode local)
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
 6. (Optionnel) Variable `ANTHROPIC_API_KEY` pour l'ajout par photo. Chaque photo coûte environ 1 à 2 centimes ; l'app limite chaque utilisateur à 6 photos par minute et 30 par jour (par instance Vercel). Fixe aussi une limite de dépense dans la console Anthropic.
 
+7. *Authentication → Emails* : SMTP personnalisé (par exemple Resend) et modèles en français, à copier depuis `supabase/templates/` :
+   `confirmation.html` dans « Confirm signup », `mot-de-passe.html` dans « Reset Password ». Leurs liens passent par `/confirmer`
+   et `/mot-de-passe` avec un `token_hash` : ils marchent même ouverts sur un autre appareil que celui de la demande.
+
 ## 🧠 Moteur de recommandation « lectures proches »
 
 Un moteur de recommandation **par le contenu** : il lit les résumés des livres que j'ai aimés et cherche des livres qui *parlent de la même chose*, même d'auteurs que je ne connais pas. Code : [`recos/`](recos/) — Python, exécuté chaque nuit par GitHub Actions.
@@ -172,6 +176,58 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 - Filtrage collaboratif hybride quand il y aura assez de lecteurs (« ceux qui ont aimé X ont aimé Y »).
 - Recherche des candidats directement par similarité vectorielle dans un catalogue pré-indexé (index HNSW de pgvector).
 - Ré-ordonnancement par un LLM pour des explications en langage naturel.
+
+## 🔐 Sauvegarde et restauration
+
+L'offre gratuite de Supabase ne garde aucune sauvegarde. Le workflow `.github/workflows/sauvegarde.yml` en fait une chaque nuit
+(et à la demande : *Actions → Sauvegarde de la base → Run workflow*) avec `scripts/sauvegarde.sh` :
+
+- rôles, schéma, données (comptes compris) et triggers posés sur `auth`, exportés avec `supabase db dump` (méthode officielle) ;
+- **chiffrés avec une clé publique gpg avant de quitter le serveur de GitHub** : le dépôt est public, l'artefact aussi, mais
+  seule la clé privée, gardée hors de GitHub, peut l'ouvrir. Sans clé publique, le script refuse de sauvegarder ;
+- gardés 30 jours comme artefacts (un par nuit : les 30 dernières sauvegardes).
+
+Le workflow `sauvegarde-test.yml` prouve la procédure à chaque modification des scripts ou des migrations : il sauvegarde une
+base Supabase locale jetable, la restaure dans une base neuve et vérifie que l'empreinte (`scripts/empreinte.sql` : comptes,
+profils, livres, politiques RLS, droits, trigger d'inscription) est identique.
+
+### Mise en place (une fois)
+
+1. Dans **Git Bash**, créer la paire de clés (une phrase de passe solide est demandée) :
+   ```bash
+   gpg --quick-gen-key "mini-biblio sauvegarde" default default never
+   gpg --armor --export "mini-biblio sauvegarde" > cle-publique.asc
+   gpg --armor --export-secret-keys "mini-biblio sauvegarde" > cle-privee-mini-biblio.asc
+   ```
+2. Ranger `cle-privee-mini-biblio.asc` **et** sa phrase de passe dans un gestionnaire de mots de passe (pièce jointe d'une note
+   sécurisée), plus une copie sur une clé USB rangée chez soi ; puis supprimer le fichier de l'ordinateur. Sans elles, aucune
+   sauvegarde ne pourra jamais être ouverte. Ne jamais les mettre sur GitHub, Vercel ou Supabase.
+3. GitHub → *Settings → Secrets and variables → Actions* :
+   - `BACKUP_GPG_PUBLIC_KEY` : tout le contenu de `cle-publique.asc` ;
+   - `SUPABASE_DB_URL` : Supabase → *Connect* → **Session pooler** (les serveurs de GitHub n'ont pas d'IPv6, la connexion directe
+     ne marche pas), avec le mot de passe de la base à la place de `[YOUR-PASSWORD]`.
+4. Lancer le workflow à la main une première fois et vérifier qu'un artefact `mini-biblio-AAAA-MM-JJ` apparaît.
+
+### Restaurer (pas à pas)
+
+Il faut : Git Bash (gpg et tar sont inclus), `psql` 17 ou plus récent (installeur PostgreSQL pour Windows, composant
+« Command Line Tools » seulement, puis ajouter `C:\Program Files\PostgreSQL\<version>\bin` au `PATH`), et la clé privée.
+
+1. Importer la clé privée (une fois par ordinateur) : `gpg --import cle-privee-mini-biblio.asc`.
+2. GitHub → *Actions → Sauvegarde de la base* → la nuit voulue → *Artifacts* : télécharger et dézipper
+   `mini-biblio-AAAA-MM-JJ.tar.gz.gpg`.
+3. Créer un **projet Supabase neuf** (même région) et copier sa chaîne de connexion *Session pooler*. Le script refuse une base
+   qui contient déjà les tables de l'app : il ne peut pas écraser la production par erreur.
+4. Depuis le dossier du dépôt, dans Git Bash :
+   ```bash
+   RESTORE_DB_URL='postgresql://postgres.<ref>:<mot-de-passe>@<hôte>:5432/postgres' \
+     bash scripts/restaurer.sh ~/Downloads/mini-biblio-AAAA-MM-JJ.tar.gz.gpg
+   ```
+   La phrase de passe de la clé est demandée. Tout est restauré en une seule transaction (tout ou rien), puis le script affiche
+   le nombre de comptes, profils, livres, politiques RLS et la présence du trigger d'inscription.
+5. Rebrancher l'app sur le nouveau projet : variables Supabase dans Vercel (puis redéployer) ; dans Supabase, *URL
+   Configuration*, Google, SMTP et modèles d'e-mails (étape 7 plus haut), CAPTCHA Turnstile ; dans GitHub, les secrets
+   `SUPABASE_DB_URL` et `SUPABASE_SERVICE_ROLE_KEY`. Les comptes, mots de passe et sessions sont conservés.
 
 ## Feuille de route
 

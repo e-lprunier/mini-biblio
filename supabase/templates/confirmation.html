@@ -1,0 +1,42 @@
+<!-- Supabase → Authentication → Emails → Templates → « Confirm signup »
+     Objet : Confirme ton adresse pour mini-biblio
+     Le lien passe par /confirmer avec token_hash : il fonctionne même ouvert sur un autre appareil que celui de l'inscription. -->
+<!DOCTYPE html>
+<html lang="fr">
+<body style="margin:0;padding:0;background:#1d130c;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#1d130c;padding:32px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#2a1c11;border:1px solid #6b5230;border-radius:12px;">
+          <tr>
+            <td style="padding:32px 28px 8px;text-align:center;font-family:Georgia,'Times New Roman',serif;">
+              <p style="margin:0;font-size:13px;letter-spacing:3px;color:#c9a45c;text-transform:uppercase;">Mini-biblio</p>
+              <h1 style="margin:12px 0 0;font-size:28px;font-weight:normal;color:#f1e6cf;">Bienvenue&nbsp;!</h1>
+              <p style="margin:8px 0 0;font-size:18px;color:#c9a45c;">&#10086;</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 28px 8px;font-family:Georgia,'Times New Roman',serif;font-size:16px;line-height:1.6;color:#e3d5b8;">
+              <p style="margin:0 0 16px;">Il ne reste qu'une étape pour ouvrir ta bibliothèque&nbsp;: confirme que cette adresse est bien la tienne.</p>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:8px 28px 24px;">
+              <a href="{{ .SiteURL }}/confirmer?token_hash={{ .TokenHash }}&type=email"
+                 style="display:inline-block;padding:12px 28px;border-radius:999px;background:#c9a45c;color:#1d130c;font-family:Georgia,'Times New Roman',serif;font-size:16px;font-weight:bold;text-decoration:none;">
+                Confirmer mon adresse
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 28px 28px;font-family:Georgia,'Times New Roman',serif;font-size:13px;line-height:1.6;color:#9c8c6c;">
+              <p style="margin:0 0 8px;">Le lien ne sert qu'une fois. S'il a expiré, connecte-toi sur mini-biblio pour en recevoir un nouveau.</p>
+              <p style="margin:0;">Tu n'as pas créé de compte sur mini-biblio&nbsp;? Ignore simplement cet e-mail&nbsp;: rien ne sera activé.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
