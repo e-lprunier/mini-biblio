@@ -330,23 +330,39 @@ def markdown(res: dict) -> str:
     return "\n".join(lines)
 
 
+NOISE = 0.05  # écart de Hit Rate@10 en dessous duquel on ne parle pas d'amélioration (n ≈ 17 : IC larges de ±0,2)
+
+
+def _disjoint(a: list[float], b: list[float]) -> bool:
+    return a[0] > b[1] or b[0] > a[1]
+
+
 def verdict(by_scorer: dict) -> str:
-    """Phrase de lecture du tableau, déduite des chiffres (et non écrite à la main)."""
-    m, flat, pos = by_scorer["moteur"], by_scorer["profil_non_pondere"], by_scorer["sans_poids_negatifs"]
-    key = ("hit_rate@10", "ndcg@10")
+    """Phrase de lecture du tableau, déduite des chiffres (et non écrite à la main). Prudente par construction :
+    un écart n'est qualifié d'amélioration que s'il dépasse NOISE, et « au-dessus du hasard » exige des IC disjoints."""
+    m = by_scorer["moteur"]
     parts = []
-    if all(flat[k] >= m[k] for k in key):
-        parts.append("le profil non pondéré fait au moins aussi bien que le moteur : la pondération par la note n'apporte rien de mesurable")
-    else:
-        parts.append("la pondération par la note améliore légèrement Hit Rate et/ou nDCG par rapport au profil non pondéré")
-    if all(pos[k] >= m[k] for k in key):
-        parts.append("retirer les poids négatifs ne dégrade rien : leur effet n'est pas démontré")
-    else:
-        parts.append("les poids négatifs améliorent légèrement Hit Rate et/ou nDCG")
-    lo, hi = m["hit_rate@10_ic95"]
-    overlap = [LABELS[n].replace("**", "") for n, x in by_scorer.items() if n != "moteur" and x["hit_rate@10_ic95"][1] >= lo and x["hit_rate@10_ic95"][0] <= hi]
-    if overlap:
-        parts.append("intervalles de confiance qui se recouvrent avec : " + ", ".join(overlap))
+    rnd = by_scorer.get("hasard")
+    if rnd:
+        if _disjoint(m["hit_rate@10_ic95"], rnd["hit_rate@10_ic95"]):
+            parts.append("le moteur fait mieux que le hasard (intervalles disjoints)")
+        elif _disjoint(m["ndcg@10_ic95"], rnd["ndcg@10_ic95"]) and m["ndcg@10"] > rnd["ndcg@10"]:
+            parts.append("le moteur fait mieux que le hasard en nDCG@10 (intervalles disjoints), "
+                         "mais pas de façon démontrée en Hit Rate@10 (intervalles qui se recouvrent)")
+        else:
+            parts.append("**le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent)")
+    for name, what in (("profil_non_pondere", "la pondération par la note"), ("sans_poids_negatifs", "les poids négatifs")):
+        d = m["hit_rate@10"] - by_scorer[name]["hit_rate@10"]
+        if round(d, 2) <= 0:
+            parts.append(f"{what} n'apporte{'nt' if what.startswith('les') else ''} rien de mesurable "
+                         f"(sans : {_fmt(by_scorer[name]['hit_rate@10'])}, avec : {_fmt(m['hit_rate@10'])})")
+        elif d < NOISE:
+            parts.append(f"{what} : écart de +{_fmt(d)} en Hit Rate@10, dans le bruit")
+        else:
+            parts.append(f"{what} : +{_fmt(d)} en Hit Rate@10, à confirmer (intervalles qui se recouvrent)")
+    rivals = [LABELS[n] for n in ("tfidf", "auteur_themes") if n in by_scorer and by_scorer[n]["hit_rate@10"] >= m["hit_rate@10"]]
+    if rivals:
+        parts.append(f"{' et '.join(rivals)} fait au moins aussi bien que le moteur")
     return "*Lecture : " + " ; ".join(parts) + ".*"
 
 

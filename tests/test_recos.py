@@ -394,14 +394,26 @@ def test_too_small_pool_is_reported_not_hidden():
     assert "variante non mesurée — seulement 15 distracteurs" in md
 
 
-def test_verdict_says_when_weighting_does_not_help():
-    m = {"hit_rate@10": 0.5, "ndcg@10": 0.3, "hit_rate@10_ic95": [0.3, 0.7]}
-    better = {"hit_rate@10": 0.6, "ndcg@10": 0.35, "hit_rate@10_ic95": [0.4, 0.8]}
-    far = {"hit_rate@10": 0.1, "ndcg@10": 0.05, "hit_rate@10_ic95": [0.0, 0.2]}
-    text = ev.verdict({"moteur": m, "profil_non_pondere": better, "sans_poids_negatifs": better, "hasard": far})
-    assert "n'apporte rien de mesurable" in text and "pas démontré" in text and "Hasard" not in text
-    text = ev.verdict({"moteur": better, "profil_non_pondere": m, "sans_poids_negatifs": m})
-    assert "améliore légèrement" in text and "poids négatifs améliorent" in text
+def _m(hit, lo, hi, ndcg=0.2, nlo=0.1, nhi=0.3):
+    return {"hit_rate@10": hit, "hit_rate@10_ic95": [lo, hi], "ndcg@10": ndcg, "ndcg@10_ic95": [nlo, nhi]}
+
+
+def test_verdict_is_cautious():
+    # Cas réel (run du 27/12, vrais candidats) : moteur 0,30 [0,14–0,53], hasard 0,24 [0,10–0,48]
+    text = ev.verdict({"moteur": _m(0.297, 0.135, 0.534, 0.132, 0.041, 0.242), "hasard": _m(0.238, 0.097, 0.476, 0.106, 0.09, 0.122),
+                       "profil_non_pondere": _m(0.324, 0.15, 0.56), "sans_poids_negatifs": _m(0.282, 0.125, 0.52),
+                       "auteur_themes": _m(0.332, 0.16, 0.57)})
+    assert "n'est pas distinguable du hasard" in text
+    assert "la pondération par la note n'apporte rien de mesurable" in text
+    assert "les poids négatifs : écart de +0,02 en Hit Rate@10, dans le bruit" in text
+    assert "Même auteur / mêmes thèmes fait au moins aussi bien" in text and "améliore" not in text
+    # Distracteurs faciles : nDCG disjoint du hasard, Hit Rate non
+    text = ev.verdict({"moteur": _m(0.43, 0.23, 0.66, 0.21, 0.09, 0.36), "hasard": _m(0.11, 0.03, 0.34, 0.05, 0.03, 0.07),
+                       "profil_non_pondere": _m(0.47, 0.26, 0.69), "sans_poids_negatifs": _m(0.42, 0.22, 0.65)})
+    assert "mieux que le hasard en nDCG@10" in text and "pas de façon démontrée en Hit Rate@10" in text
+    text = ev.verdict({"moteur": _m(0.9, 0.7, 1.0), "hasard": _m(0.1, 0.0, 0.3), "profil_non_pondere": _m(0.7, 0.5, 0.9),
+                       "sans_poids_negatifs": _m(0.9, 0.7, 1.0)})
+    assert "mieux que le hasard (intervalles disjoints)" in text and "+0,20 en Hit Rate@10, à confirmer" in text
 
 
 def test_candidates_for_can_collect_more_pages():

@@ -101,17 +101,67 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 
 **Limite principale :** une seule bibliothèque, la mienne. Les livres cachés ne sont pas indépendants (mêmes goûts, mêmes auteurs) : ces chiffres décrivent le comportement du moteur sur ma bibliothèque, pas une performance générale.
 
+**En bref** (lecture des tableaux ci-dessous) :
+- Face à des livres de genres variés, le moteur replace un livre aimé bien plus haut que le hasard (rang médian 11 contre 50), mais avec 17 livres cachés l'écart n'est démontré qu'en nDCG@10, pas en Hit Rate@10.
+- Face aux **vrais candidats**, du même thème (la tâche réelle du moteur), il **n'est pas distinguable du hasard** sur ma bibliothèque, et l'heuristique « même auteur / mêmes thèmes » fait aussi bien. C'est le principal axe d'amélioration.
+- Ni la pondération par la note ni les poids négatifs n'apportent de gain mesurable. Le MMR diversifie un peu le top 10 sans le dégrader.
+
 <!-- EVAL:START -->
-**Résultat publié jusqu'ici (ancien protocole, 14/12/2026)** : le livre caché revenait dans le top 10 pour **4 livres sur 13** (Hit Rate@10 = 0,31), contre 0,10 attendu au hasard.
+**Distracteurs de genres variés, livre caché seul** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 169)
 
-| Métrique | Moteur | Hasard |
-|---|---|---|
-| Hit Rate@10 [IC 95 % Wilson] | 0,31 [0,13 – 0,58] | 0,10 |
-| Rang médian (sur 96) | 29 | 48,5 |
+| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
+|---|---|---|---|---|
+| **Moteur** (embeddings, poids ±) | 0,43 [0,23 – 0,66] | 0,21 | 0,17 | 11 |
+| Moteur sans poids négatifs | 0,42 [0,22 – 0,65] | 0,21 | 0,17 | 11 |
+| Profil non pondéré | 0,47 [0,26 – 0,69] | 0,22 | 0,17 | 11 |
+| TF-IDF sur les textes | 0,23 [0,10 – 0,47] | 0,10 | 0,08 | 50 |
+| Même auteur / mêmes thèmes | 0,16 [0,05 – 0,39] | 0,13 | 0,15 | 22,75 |
+| Hasard | 0,11 [0,03 – 0,34] | 0,05 | 0,05 | 50,50 |
 
-Avec n = 13, l'intervalle de confiance est large : il exclut le hasard de peu, mais ne permet pas d'affirmer « 3× mieux que le hasard ». Ce chiffre surestimait aussi la difficulté réelle : un seul tirage de distracteurs, de genres très éloignés (cuisine, sport…), dont une partie venait des recommandations du moteur lui-même, et les autres livres de l'auteur restaient dans le profil.
+*Lecture : le moteur fait mieux que le hasard en nDCG@10 (intervalles disjoints), mais pas de façon démontrée en Hit Rate@10 (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,47, avec : 0,43) ; les poids négatifs : écart de +0,01 en Hit Rate@10, dans le bruit.*
 
-*Le protocole ci-dessus remplace celui-ci. Les nouveaux tableaux (distracteurs faciles et difficiles, livre ou auteur caché, toutes les références) seront générés par la CI à partir de `eval-results.json` (`python -m minibiblio_recos.evaluate --from-json eval-results.json --readme ../README.md`), avec la date et le commit de la mesure.*
+**Distracteurs de genres variés, tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 169)
+
+| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
+|---|---|---|---|---|
+| **Moteur** (embeddings, poids ±) | 0,35 [0,17 – 0,59] | 0,19 | 0,17 | 15 |
+| Moteur sans poids négatifs | 0,35 [0,17 – 0,59] | 0,19 | 0,17 | 15 |
+| Profil non pondéré | 0,40 [0,20 – 0,63] | 0,20 | 0,17 | 14 |
+| TF-IDF sur les textes | 0,14 [0,04 – 0,37] | 0,06 | 0,06 | 55 |
+| Même auteur / mêmes thèmes | 0,00 [0,00 – 0,18] | 0,00 | 0,04 | 23 |
+| Hasard | 0,11 [0,03 – 0,34] | 0,05 | 0,05 | 50,50 |
+
+*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,40, avec : 0,35) ; les poids négatifs n'apportent rien de mesurable (sans : 0,35, avec : 0,35).*
+
+**Vrais candidats du moteur (même thème), livre caché seul** (n = 17 livres cachés ; 20 tirages de 46 distracteurs parmi 62)
+
+| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
+|---|---|---|---|---|
+| **Moteur** (embeddings, poids ±) | 0,30 [0,14 – 0,53] | 0,13 | 0,12 | 13 |
+| Moteur sans poids négatifs | 0,28 [0,12 – 0,52] | 0,13 | 0,12 | 13 |
+| Profil non pondéré | 0,32 [0,15 – 0,56] | 0,14 | 0,12 | 13 |
+| TF-IDF sur les textes | 0,19 [0,07 – 0,43] | 0,07 | 0,06 | 30 |
+| Même auteur / mêmes thèmes | 0,33 [0,16 – 0,57] | 0,18 | 0,18 | 12 |
+| Hasard | 0,24 [0,10 – 0,48] | 0,11 | 0,10 | 24 |
+
+*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,32, avec : 0,30) ; les poids négatifs : écart de +0,02 en Hit Rate@10, dans le bruit ; Même auteur / mêmes thèmes fait au moins aussi bien que le moteur.*
+
+**Vrais candidats du moteur (même thème), tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 46 distracteurs parmi 62)
+
+| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
+|---|---|---|---|---|
+| **Moteur** (embeddings, poids ±) | 0,26 [0,11 – 0,50] | 0,12 | 0,12 | 16 |
+| Moteur sans poids négatifs | 0,26 [0,11 – 0,50] | 0,12 | 0,12 | 15 |
+| Profil non pondéré | 0,28 [0,12 – 0,52] | 0,12 | 0,12 | 15 |
+| TF-IDF sur les textes | 0,11 [0,03 – 0,33] | 0,04 | 0,06 | 40 |
+| Même auteur / mêmes thèmes | 0,18 [0,07 – 0,42] | 0,06 | 0,07 | 12 |
+| Hasard | 0,24 [0,10 – 0,48] | 0,11 | 0,10 | 24 |
+
+*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,28, avec : 0,26) ; les poids négatifs n'apportent rien de mesurable (sans : 0,26, avec : 0,26).*
+
+*MMR (vrais candidats) : Hit@10 0,37 avec MMR contre 0,31 sans ; diversité du top 10 0,47 contre 0,44.*
+
+*Mesuré le 2026-12-27 (commit `1b0c58e`, 1 lecteur(s), modèle `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b/chunks350x4h120`). Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent ma bibliothèque, pas les lecteurs en général. Régénéré par `python -m minibiblio_recos.evaluate --readme`.*
 <!-- EVAL:END -->
 
 ### Pistes d'amélioration
