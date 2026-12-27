@@ -8,6 +8,7 @@ import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import { Stats } from "@/components/Stats";
 import { ReadingGoal } from "@/components/ReadingGoal";
+import { LoansList } from "@/components/LoansList";
 import { Avatar } from "@/components/Avatar";
 import type { Profile } from "@/lib/types";
 import { DeleteAccount } from "./DeleteAccount";
@@ -29,6 +30,8 @@ export default function ProfilePage() {
       <Stats books={books} />
 
       <ReadingGoal />
+
+      <LoansList />
 
       {mode === "cloud" && (
         <nav className="grid gap-3 sm:grid-cols-2" aria-label="Amis">

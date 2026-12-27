@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0006), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0007), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -205,6 +205,31 @@ test("progression et objectif : bornes, et le fil ignore les pages", async () =>
   // impossible de fixer l'objectif d'un autre lecteur
   await as("alice", "update public.profiles set reading_goal = 99 where id = $1", [ids.bob]);
   assert.equal((await admin("select reading_goal from public.profiles where id = $1", [ids.bob]))[0].reading_goal, 24);
+});
+
+test("citations et prêts : privés, même pour les amis et les profils publics", async () => {
+  // alice voit le livre public de carol, pas ses citations ni ses prêts
+  const [{ id }] = await as("carol", "select id from public.books where title = 'Livre de carol'");
+  await as("carol", "insert into public.quotes (book_id, text, page) values ($1, 'Une phrase', 12)", [id]);
+  await as("carol", "insert into public.loans (book_id, borrower) values ($1, 'Julie')", [id]);
+  assert.equal((await as("carol", "select * from public.quotes")).length, 1);
+  assert.equal((await as("alice", "select * from public.quotes")).length, 0);
+  assert.equal((await as("alice", "select * from public.loans")).length, 0);
+  assert.equal((await as("alice", "select count(*)::int n from public.books where id = $1", [id]))[0].n, 1); // le livre, lui, est visible
+  await assert.rejects(as(null, "select * from public.loans"));
+  // impossible d'écrire sur le livre d'un autre, ou à son nom
+  await assert.rejects(as("alice", "insert into public.quotes (book_id, text) values ($1, 'intrus')", [id]));
+  await assert.rejects(as("alice", "insert into public.quotes (user_id, book_id, text) values ($1, $2, 'intrus')", [ids.carol, id]));
+  await as("alice", "update public.loans set borrower = 'Moi' where book_id = $1", [id]);
+  assert.equal((await admin("select borrower from public.loans where book_id = $1", [id]))[0].borrower, "Julie");
+  // un seul prêt en cours par livre ; une fois rendu, on peut le reprêter
+  await assert.rejects(as("carol", "insert into public.loans (book_id, borrower) values ($1, 'Paul')", [id]));
+  await as("carol", "update public.loans set returned_on = current_date where book_id = $1", [id]);
+  await as("carol", "insert into public.loans (book_id, borrower) values ($1, 'Paul')", [id]);
+  // supprimer le livre efface ses citations et ses prêts
+  await as("carol", "delete from public.books where id = $1", [id]);
+  assert.equal((await admin("select count(*)::int n from public.quotes where book_id = $1", [id]))[0].n, 0);
+  assert.equal((await admin("select count(*)::int n from public.loans where book_id = $1", [id]))[0].n, 0);
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

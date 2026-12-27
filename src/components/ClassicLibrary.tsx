@@ -8,6 +8,7 @@ import { useLibrary } from "@/lib/library";
 import { STATUSES, type Status } from "@/lib/types";
 import { normalize } from "@/lib/normalize";
 import { ProgressBar, progressOf } from "@/components/ReadingProgress";
+import { LoansList } from "@/components/LoansList";
 import { BookCover } from "@/components/BookCover";
 
 type Tab = Status | "tout";
@@ -72,6 +73,8 @@ export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
           </div>
         </section>
       )}
+
+      {tab === "tout" && !q && <LoansList />}
 
       <section className="space-y-4">
         <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">

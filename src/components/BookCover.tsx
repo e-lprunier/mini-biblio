@@ -39,19 +39,21 @@ export function BookCover({
           </div>
           <div className="frame absolute inset-y-[6%] left-[17%] right-[7%] flex flex-col items-center justify-center gap-[6cqw] px-[6cqw] text-center">
             {["left-[3px] top-[3px]", "right-[3px] top-[3px] rotate-90", "bottom-[3px] right-[3px] rotate-180", "bottom-[3px] left-[3px] -rotate-90"].map((c) => (
-              <span key={c} className={`corner ${c}`} aria-hidden>
+              <span key={c} className={`corner hidden @min-[64px]:inline ${c}`} aria-hidden>
                 ❧
               </span>
             ))}
-            <span className="h-px w-1/3 bg-brass/50" aria-hidden />
-            <span className="gilt text-[clamp(0.6rem,12cqw,1.5rem)] font-semibold leading-tight line-clamp-4 break-words hyphens-auto">
+            <span className="hidden h-px w-1/3 bg-brass/50 @min-[64px]:block" aria-hidden />
+            <span className="hidden @min-[48px]:block">
+              <span className="gilt text-[clamp(0.6rem,12cqw,1.5rem)] font-semibold leading-tight line-clamp-4 break-words hyphens-auto">
               {book.title}
             </span>
-            <span className="text-[clamp(0.45rem,7cqw,0.85rem)] text-brass/70" aria-hidden>
+            </span>
+            <span className="hidden text-[clamp(0.45rem,7cqw,0.85rem)] text-brass/70 @min-[64px]:inline" aria-hidden>
               ❦
             </span>
-            <span className="smallcaps text-[clamp(0.45rem,7cqw,0.85rem)] text-brass-light/80 line-clamp-2">{book.author}</span>
-            <span className="h-px w-1/3 bg-brass/50" aria-hidden />
+            <span className="hidden @min-[64px]:block"><span className="smallcaps text-[clamp(0.45rem,7cqw,0.85rem)] text-brass-light/80 line-clamp-2">{book.author}</span></span>
+            <span className="hidden h-px w-1/3 bg-brass/50 @min-[64px]:block" aria-hidden />
           </div>
         </>
       )}
