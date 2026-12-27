@@ -10,7 +10,8 @@ Deux variantes de « cacher » :
   - auteur : on retire TOUS les livres de son auteur — on mesure alors la découverte d'un auteur nouveau, sans fuite.
 
 Deux jeux de distracteurs :
-  - facile    : livres de genres variés (cuisine, sport, BD…), figés dans un cache versionné ;
+  - facile    : distracteurs généraux, issus de requêtes de genres variés (cuisine, sport, BD… mais aussi
+                philosophie, géopolitique : le pool n'est pas fait que de genres éloignés), figés dans un cache versionné ;
   - difficile : les candidats que le moteur trouve vraiment pour ce lecteur (mêmes requêtes Google Books qu'en
                 production) : il faut départager des livres du même thème, comme en vrai.
 Dans les deux cas, on exclut tout livre que le lecteur possède (ISBN, titre, auteur) : sinon ce ne sont pas des distracteurs.
@@ -19,7 +20,14 @@ Méthodes comparées : le moteur, ses variantes (sans poids négatifs, profil no
 une heuristique « même auteur / mêmes thèmes », et le hasard. Plus l'effet du MMR sur le Hit@10 et la diversité.
 
 Métriques : Hit Rate@10, nDCG@10, MRR, rang médian, avec intervalles de confiance à 95 % (Wilson pour le Hit Rate,
-bootstrap sur les livres cachés pour le reste). Attention : les livres cachés d'un même lecteur ne sont pas
+bootstrap sur les livres cachés pour le reste).
+Comparaisons :
+  - au hasard : sa performance n'a pas à être estimée, elle est connue exactement (Hit Rate@10 = 10/(n+1) avec n
+    distracteurs). Le moteur « bat le hasard » si la borne basse de son IC dépasse cette valeur. Comparer deux IC qui se
+    recouvrent n'est pas un test (c'est beaucoup trop sévère) ;
+  - aux autres méthodes : test apparié, sur les mêmes livres cachés et les mêmes tirages — IC 95 % bootstrap de la
+    différence de nDCG@10 par livre caché ; l'écart est démontré si l'intervalle exclut 0.
+Attention : les livres cachés d'un même lecteur ne sont pas
 indépendants ; avec un seul lecteur, l'intervalle mesure la variabilité entre ses livres, pas entre lecteurs.
 
 Usage : python -m minibiblio_recos.evaluate [--readme ../README.md]   (lecture seule sur la base)
@@ -123,6 +131,31 @@ def summarize(ranks: np.ndarray) -> dict:
         "mrr_ic95": [round(x, 3) for x in bootstrap(rr)],
         "median_rank": float(np.median(med)),
     }
+
+
+def per_book(ranks: np.ndarray) -> dict[str, np.ndarray]:
+    """Métriques par livre caché (moyennées sur les tirages) : base des tests appariés."""
+    return {"hit": (ranks <= K).mean(axis=1), "ndcg": np.where(ranks <= K, 1 / np.log2(ranks + 1), 0.0).mean(axis=1)}
+
+
+def random_expectation(n_distractors: int) -> dict:
+    """Performance exacte du hasard avec 1 livre caché + n distracteurs : le rang est uniforme sur 1..N (N = n + 1).
+    Pas besoin de la simuler ni de lui donner un intervalle de confiance."""
+    n_items = n_distractors + 1
+    top = min(K, n_items)
+    return {
+        "hit_rate@10": round(top / n_items, 3),
+        "ndcg@10": round(sum(1 / np.log2(r + 1) for r in range(1, top + 1)) / n_items, 3),
+        "mrr": round(sum(1 / r for r in range(1, n_items + 1)) / n_items, 3),
+        "median_rank": (n_items + 1) / 2,
+    }
+
+
+def paired_diff(a: np.ndarray, b: np.ndarray, seed: int = 0) -> dict:
+    """Différence moyenne a − b sur les mêmes livres cachés, avec IC 95 % bootstrap (test apparié)."""
+    d = np.asarray(a) - np.asarray(b)
+    lo, hi = bootstrap(d, seed=seed)
+    return {"diff": round(float(d.mean()), 3), "ic95": [round(lo, 3), round(hi, 3)]}
 
 
 # ───────── Méthodes de classement : (profil, candidats) → scores ─────────
@@ -266,6 +299,7 @@ def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], po
     """readers : lecteur → (livres, notes). pools : nom → fonction (lecteur → distracteurs)."""
     results: dict = {}
     mmr: dict = {}
+    comparisons: dict = {}  # pool → protocole → hasard exact et tests appariés
     used: dict = {}  # pool → protocole → [{pool, distracteurs, ignore} par lecteur] : le rapport affiche le n réel
     for pool_name, make_pool in pools.items():
         for protocol in ("livre", "auteur"):
@@ -279,8 +313,16 @@ def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], po
                 if protocol == "livre" and pool_name == "difficile":
                     mmr[uid[:8]] = mmr_effect(reader, ratings, pool, draws=draws)
             if ranks["moteur"]:
-                results.setdefault(pool_name, {})[protocol] = {name: summarize(np.array(r)) for name, r in ranks.items()}
-    return {"resultats": results, "mmr": mmr, "pools": used}
+                arrays = {name: np.array(r) for name, r in ranks.items()}
+                results.setdefault(pool_name, {})[protocol] = {name: summarize(a) for name, a in arrays.items()}
+                n_used = min(i["distracteurs"] for i in used[pool_name][protocol] if not i["ignore"])
+                ref = per_book(arrays["moteur"])
+                comparisons.setdefault(pool_name, {})[protocol] = {
+                    "hasard_exact": random_expectation(n_used),
+                    "apparie_ndcg@10": {name: paired_diff(ref["ndcg"], per_book(a)["ndcg"])
+                                        for name, a in arrays.items() if name not in ("moteur", "hasard")},
+                }
+    return {"resultats": results, "comparaisons": comparisons, "mmr": mmr, "pools": used}
 
 
 # ───────── Rapport ─────────
@@ -292,7 +334,9 @@ def _fmt(x: float) -> str:
 LABELS = {"moteur": "**Moteur** (embeddings, poids ±)", "sans_poids_negatifs": "Moteur sans poids négatifs",
           "profil_non_pondere": "Profil non pondéré", "tfidf": "TF-IDF sur les textes",
           "auteur_themes": "Même auteur / mêmes thèmes", "hasard": "Hasard"}
-POOL_LABELS = {"facile": "distracteurs de genres variés", "difficile": "vrais candidats du moteur (même thème)"}
+SHORT = {"sans_poids_negatifs": "le moteur sans poids négatifs", "profil_non_pondere": "le profil non pondéré",
+         "tfidf": "TF-IDF", "auteur_themes": "« même auteur / mêmes thèmes »"}
+POOL_LABELS = {"facile": "distracteurs généraux", "difficile": "vrais candidats du moteur (même thème)"}
 PROTOCOL_LABELS = {"livre": "livre caché seul", "auteur": "tous les livres de l'auteur cachés"}
 
 
@@ -313,11 +357,17 @@ def markdown(res: dict) -> str:
             lines += [f"**{POOL_LABELS[pool_name].capitalize()}, {PROTOCOL_LABELS[protocol]}** (n = {by_scorer['moteur']['n']} livres "
                       f"cachés ; {res['parametres']['tirages']} tirages de {n_used} distracteurs parmi {size})", "",
                       "| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |", "|---|---|---|---|---|"]
+            comp = res.get("comparaisons", {}).get(pool_name, {}).get(protocol, {})
+            exact = comp.get("hasard_exact")
             for name, m in by_scorer.items():
+                if name == "hasard" and exact:  # valeur exacte, pas une estimation : pas d'intervalle
+                    lines.append(f"| Hasard (valeur exacte) | {_fmt(exact['hit_rate@10'])} | {_fmt(exact['ndcg@10'])} "
+                                 f"| {_fmt(exact['mrr'])} | {_fmt(exact['median_rank']).replace(',00', '')} |")
+                    continue
                 lo, hi = m["hit_rate@10_ic95"]
                 lines.append(f"| {LABELS[name]} | {_fmt(m['hit_rate@10'])} [{_fmt(lo)} – {_fmt(hi)}] | {_fmt(m['ndcg@10'])} "
                              f"| {_fmt(m['mrr'])} | {_fmt(m['median_rank']).replace(',00', '')} |")
-            lines += ["", verdict(by_scorer), ""]
+            lines += ["", verdict(by_scorer, exact, comp.get("apparie_ndcg@10")), ""]
     for uid, eff in res["mmr"].items():
         if eff:
             a, b = eff["lambda=0.75"], eff["lambda=1"]
@@ -330,39 +380,58 @@ def markdown(res: dict) -> str:
     return "\n".join(lines)
 
 
-NOISE = 0.05  # écart de Hit Rate@10 en dessous duquel on ne parle pas d'amélioration (n ≈ 17 : IC larges de ±0,2)
+NOISE = 0.05  # écart de Hit Rate@10 en dessous duquel on ne parle pas d'amélioration (ancien format, sans tests appariés)
 
 
 def _disjoint(a: list[float], b: list[float]) -> bool:
     return a[0] > b[1] or b[0] > a[1]
 
 
-def verdict(by_scorer: dict) -> str:
-    """Phrase de lecture du tableau, déduite des chiffres (et non écrite à la main). Prudente par construction :
-    un écart n'est qualifié d'amélioration que s'il dépasse NOISE, et « au-dessus du hasard » exige des IC disjoints."""
+def _signed(x: float) -> str:
+    return ("+" if x >= 0 else "−") + _fmt(abs(x))
+
+
+def verdict(by_scorer: dict, exact: dict | None = None, paired: dict | None = None) -> str:
+    """Phrase de lecture du tableau, déduite des chiffres (et non écrite à la main).
+    - Hasard : la borne basse de l'IC du moteur doit dépasser la valeur exacte du hasard.
+    - Autres méthodes : test apparié (IC bootstrap de la différence de nDCG@10 par livre caché, qui doit exclure 0).
+    Sans `exact` ni `paired` (ancien eval-results.json), retombe sur la comparaison d'intervalles, plus sévère."""
     m = by_scorer["moteur"]
     parts = []
-    rnd = by_scorer.get("hasard")
-    if rnd:
+    if exact:
+        lo = m["hit_rate@10_ic95"][0]
+        if lo > exact["hit_rate@10"]:
+            parts.append(f"**le moteur bat le hasard** (Hit Rate@10 : borne basse {_fmt(lo)} > {_fmt(exact['hit_rate@10'])}, valeur exacte du hasard)")
+        else:
+            parts.append(f"**l'avantage sur le hasard n'est pas démontré** (Hit Rate@10 : borne basse {_fmt(lo)} ≤ {_fmt(exact['hit_rate@10'])}, valeur exacte du hasard)")
+    elif (rnd := by_scorer.get("hasard")):
         if _disjoint(m["hit_rate@10_ic95"], rnd["hit_rate@10_ic95"]):
             parts.append("le moteur fait mieux que le hasard (intervalles disjoints)")
-        elif _disjoint(m["ndcg@10_ic95"], rnd["ndcg@10_ic95"]) and m["ndcg@10"] > rnd["ndcg@10"]:
-            parts.append("le moteur fait mieux que le hasard en nDCG@10 (intervalles disjoints), "
-                         "mais pas de façon démontrée en Hit Rate@10 (intervalles qui se recouvrent)")
         else:
-            parts.append("**le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent)")
-    for name, what in (("profil_non_pondere", "la pondération par la note"), ("sans_poids_negatifs", "les poids négatifs")):
-        d = m["hit_rate@10"] - by_scorer[name]["hit_rate@10"]
-        if round(d, 2) <= 0:
-            parts.append(f"{what} n'apporte{'nt' if what.startswith('les') else ''} rien de mesurable "
-                         f"(sans : {_fmt(by_scorer[name]['hit_rate@10'])}, avec : {_fmt(m['hit_rate@10'])})")
-        elif d < NOISE:
-            parts.append(f"{what} : écart de +{_fmt(d)} en Hit Rate@10, dans le bruit")
-        else:
-            parts.append(f"{what} : +{_fmt(d)} en Hit Rate@10, à confirmer (intervalles qui se recouvrent)")
-    rivals = [LABELS[n] for n in ("tfidf", "auteur_themes") if n in by_scorer and by_scorer[n]["hit_rate@10"] >= m["hit_rate@10"]]
-    if rivals:
-        parts.append(f"{' et '.join(rivals)} fait au moins aussi bien que le moteur")
+            parts.append("l'avantage sur le hasard n'est pas démontré (intervalles qui se recouvrent)")
+
+    if paired:
+        better, worse, same = [], [], []
+        for name, p in paired.items():
+            lo, hi = p["ic95"]
+            txt = f"{SHORT.get(name, name)} ({_signed(p['diff'])} [{_signed(lo)} ; {_signed(hi)}])"
+            (better if lo > 0 else worse if hi < 0 else same).append(txt)
+        if better:
+            parts.append("meilleur que " + ", ".join(better))
+        if worse:
+            parts.append("moins bon que " + ", ".join(worse))
+        if same:
+            parts.append("pas de différence démontrée avec " + ", ".join(same))
+        parts.append("écarts de nDCG@10 du moteur, test apparié sur les mêmes livres cachés, IC 95 %")
+    else:
+        for name, what in (("profil_non_pondere", "la pondération par la note"), ("sans_poids_negatifs", "les poids négatifs")):
+            if name not in by_scorer:
+                continue
+            d = m["hit_rate@10"] - by_scorer[name]["hit_rate@10"]
+            if round(d, 2) <= 0 or d < NOISE:
+                parts.append(f"{what} : pas de gain mesurable")
+            else:
+                parts.append(f"{what} : +{_fmt(d)} en Hit Rate@10, à confirmer")
     return "*Lecture : " + " ; ".join(parts) + ".*"
 
 

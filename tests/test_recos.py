@@ -398,22 +398,45 @@ def _m(hit, lo, hi, ndcg=0.2, nlo=0.1, nhi=0.3):
     return {"hit_rate@10": hit, "hit_rate@10_ic95": [lo, hi], "ndcg@10": ndcg, "ndcg@10_ic95": [nlo, nhi]}
 
 
-def test_verdict_is_cautious():
-    # Cas réel (run du 27/12, vrais candidats) : moteur 0,30 [0,14–0,53], hasard 0,24 [0,10–0,48]
-    text = ev.verdict({"moteur": _m(0.297, 0.135, 0.534, 0.132, 0.041, 0.242), "hasard": _m(0.238, 0.097, 0.476, 0.106, 0.09, 0.122),
-                       "profil_non_pondere": _m(0.324, 0.15, 0.56), "sans_poids_negatifs": _m(0.282, 0.125, 0.52),
-                       "auteur_themes": _m(0.332, 0.16, 0.57)})
-    assert "n'est pas distinguable du hasard" in text
-    assert "la pondération par la note n'apporte rien de mesurable" in text
-    assert "les poids négatifs : écart de +0,02 en Hit Rate@10, dans le bruit" in text
-    assert "Même auteur / mêmes thèmes fait au moins aussi bien" in text and "améliore" not in text
-    # Distracteurs faciles : nDCG disjoint du hasard, Hit Rate non
-    text = ev.verdict({"moteur": _m(0.43, 0.23, 0.66, 0.21, 0.09, 0.36), "hasard": _m(0.11, 0.03, 0.34, 0.05, 0.03, 0.07),
-                       "profil_non_pondere": _m(0.47, 0.26, 0.69), "sans_poids_negatifs": _m(0.42, 0.22, 0.65)})
-    assert "mieux que le hasard en nDCG@10" in text and "pas de façon démontrée en Hit Rate@10" in text
-    text = ev.verdict({"moteur": _m(0.9, 0.7, 1.0), "hasard": _m(0.1, 0.0, 0.3), "profil_non_pondere": _m(0.7, 0.5, 0.9),
-                       "sans_poids_negatifs": _m(0.9, 0.7, 1.0)})
-    assert "mieux que le hasard (intervalles disjoints)" in text and "+0,20 en Hit Rate@10, à confirmer" in text
+def test_random_expectation_is_exact():
+    r = ev.random_expectation(99)  # 100 livres : rang uniforme sur 1..100
+    assert r["hit_rate@10"] == 0.1 and r["median_rank"] == 50.5
+    assert ev.random_expectation(46)["hit_rate@10"] == round(10 / 47, 3)
+    # Vérification par simulation : le hasard simulé converge vers la valeur exacte
+    rng = np.random.default_rng(0)
+    ranks = rng.integers(1, 48, size=(2000, 1)).astype(float)
+    assert abs(ev.summarize(ranks)["hit_rate@10"] - ev.random_expectation(46)["hit_rate@10"]) < 0.03
+
+
+def test_paired_diff_detects_consistent_gap_only():
+    a = np.array([0.5, 0.6, 0.4, 0.7, 0.5, 0.6])
+    assert ev.paired_diff(a, a - 0.1)["ic95"][0] > 0  # écart constant : démontré même avec 6 livres
+    noisy = ev.paired_diff(a, a[::-1])
+    assert noisy["ic95"][0] <= 0 <= noisy["ic95"][1]
+
+
+def test_verdict_uses_exact_random_and_paired_tests():
+    # Cas réels du 27/12 : distracteurs généraux, auteur caché (moteur 0,35 [0,17–0,59], hasard exact 0,10)
+    text = ev.verdict({"moteur": _m(0.35, 0.17, 0.59)}, {"hit_rate@10": 0.1},
+                      {"tfidf": {"diff": 0.13, "ic95": [0.05, 0.21]}, "profil_non_pondere": {"diff": -0.01, "ic95": [-0.03, 0.01]}})
+    assert "**le moteur bat le hasard**" in text and "borne basse 0,17 > 0,10" in text
+    assert "meilleur que TF-IDF" in text and "pas de différence démontrée avec le profil non pondéré" in text
+    # Vrais candidats : borne basse 0,14 sous 10/47 ≈ 0,21
+    text = ev.verdict({"moteur": _m(0.30, 0.14, 0.53)}, {"hit_rate@10": 0.213},
+                      {"auteur_themes": {"diff": -0.05, "ic95": [-0.15, 0.04]}})
+    assert "n'est pas démontré" in text and "bat le hasard" not in text
+    assert "pas de différence démontrée avec « même auteur / mêmes thèmes »" in text
+    text = ev.verdict({"moteur": _m(0.3, 0.1, 0.5)}, None, {"tfidf": {"diff": -0.1, "ic95": [-0.2, -0.02]}})
+    assert "moins bon que TF-IDF" in text
+
+
+def test_markdown_shows_exact_random_row():
+    books, ratings = _reader()
+    res = ev.run_evaluation({"u1": (books, ratings)}, {"facile": lambda uid: _pool(), "difficile": lambda uid: _pool()}, draws=2)
+    res["parametres"] = {"date": "2026-12-27", "commit": "abc1234", "embeddings": "m", "lecteurs": 1, "tirages": 2}
+    md = ev.markdown(res)
+    assert "| Hasard (valeur exacte) | 0,32 |" in md  # 30 distracteurs : 10/31
+    assert "test apparié" in md and "Distracteurs généraux" in md
 
 
 def test_candidates_for_can_collect_more_pages():
