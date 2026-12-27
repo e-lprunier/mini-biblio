@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { CalendarHeart, Check, Copy, FileUp, Globe, HardDrive, Lock, LogOut, Newspaper, Users } from "lucide-react";
+import { CalendarHeart, Check, Library, Copy, FileUp, Globe, HardDrive, Lock, LogOut, Newspaper, Users } from "lucide-react";
 import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
@@ -65,6 +65,13 @@ export default function ProfilePage() {
           <span>
             <span className="block text-parchment">Mon année de lecture</span>
             <span className="block text-sm text-parchment-mute">Le bilan de {new Date().getFullYear()}, à partager</span>
+          </span>
+        </Link>
+        <Link href="/sagas" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+          <Library size={20} className="shrink-0 text-brass" />
+          <span>
+            <span className="block text-parchment">Mes sagas</span>
+            <span className="block text-sm text-parchment-mute">Les séries en cours et leur tome suivant</span>
           </span>
         </Link>
         <Link href="/importer" className="panel flex items-center gap-3 p-4 hover:border-brass/50">

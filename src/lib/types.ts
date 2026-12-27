@@ -30,6 +30,9 @@ export interface Book {
   finishedAt: string | null;
   /** Page atteinte dans une lecture en cours. */
   currentPage: number | null;
+  /** Saga choisie par le lecteur (null = détectée dans le titre, "" = pas une saga) et numéro du tome. */
+  series: string | null;
+  seriesIndex: number | null;
   createdAt: string; // ISO
   updatedAt: string;
 }

@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0007), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0008), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -230,6 +230,16 @@ test("citations et prêts : privés, même pour les amis et les profils publics"
   await as("carol", "delete from public.books where id = $1", [id]);
   assert.equal((await admin("select count(*)::int n from public.quotes where book_id = $1", [id]))[0].n, 0);
   assert.equal((await admin("select count(*)::int n from public.loans where book_id = $1", [id]))[0].n, 0);
+});
+
+test("sagas : bornes, et le fil ignore la saga", async () => {
+  const [{ id }] = await as("alice", "select id from public.books where title = 'Livre de alice'");
+  const [{ n: before }] = await admin("select count(*)::int n from public.activity where book_id = $1", [id]);
+  await as("alice", "update public.books set series = 'Dune', series_index = 2.5 where id = $1", [id]);
+  await as("alice", "update public.books set series = '' where id = $1", [id]);
+  assert.equal((await admin("select count(*)::int n from public.activity where book_id = $1", [id]))[0].n, before);
+  await assert.rejects(as("alice", "update public.books set series_index = -1 where id = $1", [id]));
+  await assert.rejects(as("alice", "update public.books set series = repeat('x', 201) where id = $1", [id]));
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

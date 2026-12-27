@@ -86,7 +86,7 @@ export function AddBook() {
         </div>
       )}
 
-      {mode === "search" && <SearchPanel onPick={setCandidate} />}
+      {mode === "search" && <SearchPanel onPick={setCandidate} initial={params.get("q")?.slice(0, 200) ?? ""} />}
     </div>
   );
 }
@@ -108,10 +108,10 @@ function IsbnInput({ onSubmit }: { onSubmit: (isbn: string) => void }) {
   );
 }
 
-function SearchPanel({ onPick }: { onPick: (c: BookCandidate) => void }) {
-  const [q, setQ] = useState("");
+function SearchPanel({ onPick, initial = "" }: { onPick: (c: BookCandidate) => void; initial?: string }) {
+  const [q, setQ] = useState(initial);
   const [results, setResults] = useState<BookCandidate[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(initial.trim().length >= 3);
   const [manual, setManual] = useState(false);
   const [failed, setFailed] = useState(false);
   const seq = useRef(0);
