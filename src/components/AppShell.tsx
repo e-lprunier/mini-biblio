@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
-import { Library, ScanBarcode, Sparkles, Star, UserRound, X } from "lucide-react";
+import { useEffect, useSyncExternalStore } from "react";
+import { Library, ScanBarcode, Sparkles, Star, UserRound, WifiOff, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { sendRememberedInvite, useFriends } from "@/lib/friends";
 
@@ -15,9 +15,26 @@ const TABS = [
   { href: "/profil", label: "Profil", Icon: UserRound },
 ];
 
+/** Connexion réseau du navigateur (toujours « en ligne » côté serveur). */
+function useOnline() {
+  return useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("online", cb);
+      window.addEventListener("offline", cb);
+      return () => {
+        window.removeEventListener("online", cb);
+        window.removeEventListener("offline", cb);
+      };
+    },
+    () => navigator.onLine,
+    () => true,
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { mode, session, error, dismissError, books } = useLibrary();
+  const { mode, session, error, dismissError, books, toast, dismissToast } = useLibrary();
+  const online = useOnline();
   const signedOut = mode === "cloud" && !session;
   const hideNav = path === "/connexion" || signedOut;
   // Fiche d'un livre : l'onglet actif est celui d'où vient le livre (Wishlist ou Bibliothèque).
@@ -54,6 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={t.href}
                 href={t.href}
+                data-shelf-target={t.href}
                 aria-current={isActive(t.href) ? "page" : undefined}
                 className={`relative px-3 py-1.5 ${isActive(t.href) ? "text-brass-light" : "text-parchment-dim hover:text-brass-light"}`}
               >
@@ -71,7 +89,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
+      {!online && mode === "cloud" && (
+        <p role="status" className="flex items-center justify-center gap-2 border-b border-brass/10 bg-black/40 px-4 py-1.5 text-center text-xs text-parchment-dim">
+          <WifiOff size={14} className="shrink-0 text-brass" /> Hors connexion : tes modifications ne seront pas enregistrées.
+        </p>
+      )}
+
       <main className="flex-1 px-4 pb-32 pt-4 sm:px-6 sm:pb-12">{children}</main>
+
+      {/* Message bref (« Annuler ») : au-dessus de la barre d'onglets sur mobile */}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-4 bottom-[calc(max(env(safe-area-inset-bottom),0.5rem)+5.75rem)] z-40 mx-auto max-w-md sm:bottom-6">
+        {toast && (
+          <div key={toast.id} className="toast panel pointer-events-auto flex items-center gap-3 py-2.5 pl-4 pr-2 text-sm text-parchment shadow-[0_12px_30px_-10px_rgba(0,0,0,0.9)]">
+            <p className="min-w-0 flex-1 truncate">{toast.text}</p>
+            {toast.undo && (
+              <button onClick={toast.undo} className="hit shrink-0 px-2 py-1 font-semibold text-brass-light">
+                Annuler
+              </button>
+            )}
+            <button onClick={dismissToast} aria-label="Fermer le message" className="hit shrink-0 p-1.5 text-parchment-mute">
+              <X size={16} />
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Erreur d'enregistrement ou de chargement : visible sur toutes les pages, y compris la pièce plein écran. */}
       {error && (
@@ -104,6 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={href}
                   href={href}
+                  data-shelf-target={href}
                   aria-current={isActive(href) ? "page" : undefined}
                   className={`flex flex-col items-center gap-0.5 py-1 text-[0.7rem] smallcaps transition-colors ${
                     isActive(href) ? "text-brass-light" : "text-parchment-mute hover:text-parchment-dim"

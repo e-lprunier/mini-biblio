@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
 import { useLibrary } from "@/lib/library";
+import { flyToShelf } from "@/lib/fly";
 import { lookupIsbn, searchBooks } from "@/lib/lookup";
 import { cleanIsbn, findMatch } from "@/lib/normalize";
 import { statusLabel, type BookCandidate, type Status } from "@/lib/types";
@@ -180,7 +181,8 @@ function ManualForm({ initialTitle, onDone }: { initialTitle: string; onDone: (c
 }
 
 function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () => void }) {
-  const { books, add, setStatus } = useLibrary();
+  const { books, add, setStatus, notify, reportError } = useLibrary();
+  const coverRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const match = findMatch(candidate, books);
   const [status, setSt] = useState<Status>("wishlist");
@@ -194,8 +196,16 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
 
   async function save() {
     setSaving(true);
-    const book = await add({ ...candidate, status, owned });
-    router.push(`/livre/${book.id}`);
+    try {
+      const book = await add({ ...candidate, status, owned });
+      // La couverture file vers l'onglet où le livre est rangé, puis on ouvre sa fiche.
+      await flyToShelf(coverRef.current, status === "wishlist" ? "/wishlist" : "/");
+      notify(status === "wishlist" ? "Ajouté à ta wishlist" : "Rangé dans ta bibliothèque");
+      router.push(`/livre/${book.id}`);
+    } catch (e) {
+      setSaving(false);
+      reportError(e instanceof Error ? e.message : "Ajout impossible pour l'instant. Réessaie.");
+    }
   }
 
   return (
@@ -203,7 +213,9 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
       <button onClick={onBack} className="text-sm text-brass">← Autre livre</button>
 
       <div className="flex gap-4">
-        <BookCover book={candidate} className="w-28 shrink-0 sm:w-36" />
+        <div ref={coverRef} className="w-28 shrink-0 sm:w-36">
+          <BookCover book={candidate} className="w-full" />
+        </div>
         <div className="min-w-0">
           <h1 className="font-display text-3xl leading-tight text-parchment">{candidate.title}</h1>
           <p className="mt-1 italic text-parchment-dim">{candidate.author}</p>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronsUp, Heart, Loader2, RefreshCw, ShoppingBag, X } from "lucide-react";
+import { ChevronsUp, Heart, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import { apiFetch } from "@/lib/apiFetch";
@@ -209,9 +209,12 @@ export default function RecommendationsPage() {
         </div>
 
         {recs === null || (loading && feed.length === 0) ? (
-          <p className="flex h-full items-center justify-center gap-2 italic text-parchment-mute">
-            <Loader2 className="animate-spin" size={18} /> Le libraire parcourt les rayons…
-          </p>
+          <div role="status" className="flex h-full flex-col items-center justify-center gap-4 px-8">
+            <div className="skeleton aspect-[2/3] w-40 rounded-[3px]" aria-hidden />
+            <div className="skeleton h-6 w-56 rounded" aria-hidden />
+            <div className="skeleton h-4 w-40 rounded" aria-hidden />
+            <p className="text-sm italic text-parchment-mute">Le libraire parcourt les rayons…</p>
+          </div>
         ) : (
           <div className="no-scrollbar h-full snap-y snap-mandatory overflow-y-scroll overscroll-contain">
             {feed.map((r, i) => (
