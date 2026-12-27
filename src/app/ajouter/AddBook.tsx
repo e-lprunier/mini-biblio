@@ -67,7 +67,7 @@ export function AddBook() {
 
       {mode === "scan" && (
         <div className="space-y-4">
-          <Scanner onIsbn={onIsbn} paused={loading} />
+          <Scanner onIsbn={onIsbn} paused={loading} ignore={notFound} />
           {loading && (
             <p className="flex items-center justify-center gap-2 text-parchment-dim"><Loader2 className="animate-spin" size={18} /> Recherche du livre…</p>
           )}

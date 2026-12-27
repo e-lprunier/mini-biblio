@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, X } from "lucide-react";
 import type { Book } from "@/lib/types";
@@ -19,6 +19,20 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
   const live = books.find((b) => b.id === book.id) ?? book; // reflète les changements (note, statut)
   const [phase, setPhase] = useState<Phase>("start");
   const [vp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const root = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  /** Une seule fermeture, même après deux clics rapides ou Échap pendant l'animation (F11). */
+  function close() {
+    if (closeTimer.current) return;
+    setPhase("closing");
+    closeTimer.current = setTimeout(() => onCloseRef.current(), 480);
+  }
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setPhase("pull"));
@@ -30,15 +44,29 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
       cancelAnimationFrame(raf);
       clearTimeout(t1);
       clearTimeout(t2);
+      if (closeTimer.current) clearTimeout(closeTimer.current);
       window.removeEventListener("keydown", onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function close() {
-    setPhase("closing");
-    setTimeout(onClose, 480);
-  }
+  // Accessibilité de la fenêtre : le reste de la page devient inerte (ni clic, ni Tab, ni lecteur d'écran),
+  // et le focus revient au livre d'origine à la fermeture.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const others = Array.from(document.body.children).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && !el.contains(root.current) && !el.inert,
+    );
+    others.forEach((el) => (el.inert = true));
+    return () => {
+      others.forEach((el) => (el.inert = false));
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // Le focus va sur « fermer » dès que la fiche est dépliée (avant, elle est invisible).
+  useEffect(() => {
+    if (phase === "open") closeBtn.current?.focus({ preventScroll: true });
+  }, [phase]);
 
   // Position finale de la couverture : centrée, en haut de l'écran
   const w = Math.min(vp.w * 0.42, 190);
@@ -51,7 +79,7 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
 
   // Rendu dans <body> : au-dessus de la barre du bas
   return createPortal(
-    <div className="fixed inset-0 z-[60]" role="dialog" aria-modal aria-label={book.title}>
+    <div ref={root} className="fixed inset-0 z-[60]" role="dialog" aria-modal aria-label={book.title}>
       {/* Pénombre */}
       <button
         aria-label="Fermer"
@@ -105,7 +133,7 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
               <p className="font-display text-2xl font-semibold leading-tight text-parchment line-clamp-2">{live.title}</p>
               <p className="italic text-brass-light line-clamp-1">{live.author}</p>
             </div>
-            <button onClick={close} aria-label="Remettre le livre en place" className="btn-ghost shrink-0 p-2">
+            <button ref={closeBtn} onClick={close} aria-label="Remettre le livre en place" className="btn-ghost shrink-0 p-2">
               <X size={18} />
             </button>
           </div>

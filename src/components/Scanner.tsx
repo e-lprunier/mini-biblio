@@ -1,20 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 
-/** Lecture du code-barres EAN-13 (ISBN 978/979) via la caméra arrière. */
-export function Scanner({ onIsbn, paused }: { onIsbn: (isbn: string) => void; paused?: boolean }) {
+const onVisibility = (cb: () => void) => {
+  document.addEventListener("visibilitychange", cb);
+  return () => document.removeEventListener("visibilitychange", cb);
+};
+
+/** Lecture du code-barres EAN-13 (ISBN 978/979) via la caméra arrière.
+    `ignore` : ISBN déjà refusé, que la caméra ne doit pas relire en boucle (elle continue de chercher un autre code). */
+export function Scanner({ onIsbn, paused, ignore }: { onIsbn: (isbn: string) => void; paused?: boolean; ignore?: string | null }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const cb = useRef(onIsbn);
+  const ignored = useRef(ignore);
   useEffect(() => {
     cb.current = onIsbn;
-  }, [onIsbn]);
+    ignored.current = ignore;
+  }, [onIsbn, ignore]);
+  // App en arrière-plan : on coupe la caméra (voyant éteint, batterie), elle repart au retour.
+  const visible = useSyncExternalStore(onVisibility, () => document.visibilityState === "visible", () => true);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || !visible) return;
     let controls: IScannerControls | null = null;
     let stopped = false;
     const hints = new Map();
@@ -27,7 +37,7 @@ export function Scanner({ onIsbn, paused }: { onIsbn: (isbn: string) => void; pa
         video.current!,
         (result) => {
           const text = result?.getText();
-          if (text && /^97[89]\d{10}$/.test(text) && !stopped) {
+          if (text && /^97[89]\d{10}$/.test(text) && text !== ignored.current && !stopped) {
             stopped = true;
             navigator.vibrate?.(60);
             controls?.stop();
@@ -52,7 +62,7 @@ export function Scanner({ onIsbn, paused }: { onIsbn: (isbn: string) => void; pa
       stopped = true;
       controls?.stop();
     };
-  }, [paused]);
+  }, [paused, visible]);
 
   return (
     <div className={`${error ? "" : "viewfinder "}relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-black ring-1 ring-brass/30`}>
