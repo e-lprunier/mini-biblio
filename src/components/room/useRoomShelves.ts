@@ -1,11 +1,17 @@
 import { useMemo } from "react";
 import type { Book } from "@/lib/types";
 
-/** Répartition des livres dans la pièce : wishlist à gauche, lectures en cours sur la table,
+/** Date de la lecture en cours : début de lecture, sinon dernière modification. */
+const readingKey = (b: Book) => `${b.startedAt ?? b.updatedAt.slice(0, 10)}|${b.updatedAt}`;
+
+/** Répartition des livres dans la pièce : wishlist à gauche, lectures en cours sur la table (la plus récente d'abord),
     le reste (à lire, lus, abandonnés) dans « Ma bibliothèque » à droite. */
 export function useRoomShelves(books: Book[]) {
   const wishlist = useMemo(() => books.filter((b) => b.status === "wishlist"), [books]);
-  const reading = useMemo(() => books.filter((b) => b.status === "en_cours"), [books]);
+  const reading = useMemo(
+    () => books.filter((b) => b.status === "en_cours").sort((a, b) => readingKey(b).localeCompare(readingKey(a))),
+    [books],
+  );
   const sections = useMemo(
     () =>
       [
