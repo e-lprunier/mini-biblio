@@ -57,6 +57,11 @@ export function RoomScene({
         <DustMotes />
         <RoomHotspots scene={scene} wishlistCount={wishlistCount} ownedCount={ownedCount} onApproach={onApproach} />
         <TableReading reading={reading} onPick={onPick} onOthers={onOthers} />
+        {/* Étiquette dorée sous la table, dans le style des plaques des bibliothèques */}
+        <span className="room-label" style={{ left: "49%", top: "73.1%" }}>
+          En cours
+          <span className="room-count">{plural(reading.length)}</span>
+        </span>
         <div className={`room-veil${close ? " on" : ""}`} aria-hidden />
       </div>
     </div>
