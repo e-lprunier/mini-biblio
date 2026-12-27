@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:db": "node --test supabase/tests/rls.test.mjs"
+    "test:db": "node --test supabase/tests/rls.test.mjs",
+    "test:unit": "node --import jiti/register --test src/lib/*.test.ts"
   },
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.3.1",

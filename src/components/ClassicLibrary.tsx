@@ -9,6 +9,7 @@ import { STATUSES, type Status } from "@/lib/types";
 import { normalize } from "@/lib/normalize";
 import { ProgressBar, progressOf } from "@/components/ReadingProgress";
 import { LoansList } from "@/components/LoansList";
+import { SagaNews } from "@/components/SagaNews";
 import { BookCover } from "@/components/BookCover";
 
 type Tab = Status | "tout";
@@ -74,6 +75,7 @@ export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
         </section>
       )}
 
+      {tab === "tout" && !q && <SagaNews />}
       {tab === "tout" && !q && <LoansList />}
 
       <section className="space-y-4">

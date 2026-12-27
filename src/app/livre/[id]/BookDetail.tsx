@@ -14,6 +14,7 @@ import { StatusPicker } from "@/components/StatusPicker";
 import { ProgressEditor } from "@/components/ReadingProgress";
 import { Quotes } from "@/components/Quotes";
 import { LoanBox } from "@/components/LoanBox";
+import { SeriesField } from "@/components/SeriesField";
 import { Stars } from "@/components/Stars";
 import { BuyLinks } from "@/components/BuyLinks";
 
@@ -81,6 +82,7 @@ export function BookDetail() {
           Je le possède
         </label>
         {book.owned && book.status !== "wishlist" && <LoanBox book={book} />}
+        <SeriesField key={`${book.id}-${book.series}-${book.seriesIndex}`} book={book} />
         {showDates && (
           <div className="grid grid-cols-2 gap-3">
             <label className="text-sm text-parchment-mute">

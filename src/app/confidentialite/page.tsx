@@ -64,7 +64,7 @@ export default function Confidentialite() {
         <li><strong>Vercel</strong> (hébergement du site et mesure d&apos;audience agrégée, sans cookie).</li>
         <li><strong>Cloudflare Turnstile</strong> (vérification anti-robot) sur les formulaires de connexion, d&apos;inscription et de mot de passe oublié : Cloudflare analyse des signaux techniques du navigateur pour distinguer un humain d&apos;un robot, sans cookie publicitaire.</li>
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
-        <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
+        <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
       </ul>
 
       <h2>Conservation et suppression</h2>
