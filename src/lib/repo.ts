@@ -5,6 +5,8 @@ import { supabase } from "./supabase";
 export interface BookRepo {
   list(): Promise<Book[]>;
   add(b: NewBook): Promise<Book>;
+  /** Ajout en lot (import) : un seul enregistrement par paquet, dans l'ordre donné. */
+  addMany(bs: NewBook[]): Promise<Book[]>;
   update(id: string, patch: Partial<Book>): Promise<Book>;
   remove(id: string): Promise<void>;
 }
@@ -61,6 +63,11 @@ export class LocalRepo implements BookRepo {
     const book = build(b, crypto.randomUUID());
     this.write([book, ...this.read()]);
     return book;
+  }
+  async addMany(bs: NewBook[]) {
+    const added = bs.map((b) => build(b, crypto.randomUUID()));
+    this.write([...added, ...this.read()]);
+    return added;
   }
   async update(id: string, patch: Partial<Book>) {
     const books = this.read();
@@ -151,6 +158,20 @@ export class SupabaseRepo implements BookRepo {
     const { data, error } = await supabase().from("books").insert(toRow(rest)).select(BOOK_COLUMNS).single();
     if (error) throw error;
     return fromRow(data as Row);
+  }
+  async addMany(bs: NewBook[]) {
+    const out: Book[] = [];
+    for (let i = 0; i < bs.length; i += 100) {
+      const rows = bs.slice(i, i + 100).map((b) => {
+        const { id: _id, updatedAt: _u, ...rest } = build(b, "");
+        void _id; void _u;
+        return toRow(rest);
+      });
+      const { data, error } = await supabase().from("books").insert(rows).select(BOOK_COLUMNS);
+      if (error) throw error;
+      out.push(...(data as Row[]).map(fromRow));
+    }
+    return out;
   }
   async update(id: string, patch: Partial<Book>) {
     const row: Record<string, unknown> = toRow(patch);

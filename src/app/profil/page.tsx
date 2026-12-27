@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Check, Copy, Globe, HardDrive, Lock, LogOut } from "lucide-react";
+import { CalendarHeart, Check, Copy, FileUp, Globe, HardDrive, Lock, LogOut } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import { Stats } from "@/components/Stats";
@@ -22,6 +22,23 @@ export default function ProfilePage() {
       )}
 
       <Stats books={books} />
+
+      <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan et import">
+        <Link href="/bilan" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+          <CalendarHeart size={20} className="shrink-0 text-brass" />
+          <span>
+            <span className="block text-parchment">Mon année de lecture</span>
+            <span className="block text-sm text-parchment-mute">Le bilan de {new Date().getFullYear()}, à partager</span>
+          </span>
+        </Link>
+        <Link href="/importer" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+          <FileUp size={20} className="shrink-0 text-brass" />
+          <span>
+            <span className="block text-parchment">Importer depuis Goodreads</span>
+            <span className="block text-sm text-parchment-mute">Tes livres, notes et dates de lecture</span>
+          </span>
+        </Link>
+      </nav>
 
       {mode === "cloud" && profile && <ProfileSettings key={profile.id + profile.username} profile={profile} />}
 
