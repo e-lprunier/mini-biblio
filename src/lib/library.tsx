@@ -19,6 +19,8 @@ interface LibraryCtx {
   error: string | null;
   dismissError(): void;
   add(b: NewBook): Promise<Book>;
+  /** Ajout en lot (import Goodreads). */
+  addMany(bs: NewBook[]): Promise<Book[]>;
   update(id: string, patch: Partial<Book>): Promise<void>;
   setStatus(book: Book, status: Status): Promise<void>;
   /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
@@ -218,6 +220,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [repo],
   );
 
+  const addMany = useCallback(
+    async (bs: NewBook[]) => {
+      try {
+        const added = await repo.addMany(bs);
+        setBooks((xs) => [...added, ...xs]);
+        return added;
+      } catch (e) {
+        await reload(); // un paquet a pu passer avant l'erreur : on affiche ce qui est réellement enregistré
+        throw e;
+      }
+    },
+    [repo, reload],
+  );
+
   const update = useCallback(
     async (id: string, patch: Partial<Book>) => {
       setBooks((xs) => xs.map((b) => (b.id === id ? { ...b, ...patch } : b))); // optimiste
@@ -276,6 +292,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     dismissError,
     reportError,
     add,
+    addMany,
     update,
     setStatus,
     remove,

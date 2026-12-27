@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Loader2, ScanBarcode, Search, Sparkles, X } from "lucide-react";
+import { FileUp, Loader2, ScanBarcode, Search, Sparkles, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { searchBooks } from "@/lib/lookup";
 import { findMatch } from "@/lib/normalize";
@@ -113,6 +113,9 @@ export function Welcome({ onStart, onFinish }: { onStart: () => void; onFinish: 
             )}
             <Link href="/ajouter" className="flex items-center gap-1.5 text-parchment-mute underline-offset-4 hover:underline">
               <ScanBarcode size={15} /> Je préfère scanner mes livres
+            </Link>
+            <Link href="/importer" className="flex items-center gap-1.5 text-parchment-mute underline-offset-4 hover:underline">
+              <FileUp size={15} /> J&apos;ai déjà mes livres sur Goodreads
             </Link>
           </div>
         </>
