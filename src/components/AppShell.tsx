@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Library, ScanBarcode, Sparkles, Star, UserRound } from "lucide-react";
+import { Library, ScanBarcode, Sparkles, Star, UserRound, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 
 const TABS = [
@@ -15,7 +15,7 @@ const TABS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { mode, session } = useLibrary();
+  const { mode, session, error, dismissError } = useLibrary();
   const signedOut = mode === "cloud" && !session;
   const hideNav = path === "/connexion" || signedOut;
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
@@ -49,6 +49,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main className="flex-1 px-4 pb-32 pt-4 sm:px-6 sm:pb-12">{children}</main>
+
+      {/* Erreur d'enregistrement ou de chargement : visible sur toutes les pages, y compris la pièce plein écran. */}
+      {error && (
+        <div
+          role="alert"
+          className="panel border-leather fixed inset-x-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-50 mx-auto flex max-w-md items-start gap-3 p-3 text-sm text-leather-light"
+        >
+          <p className="flex-1">{error}</p>
+          <button onClick={dismissError} aria-label="Fermer le message" className="-m-2 p-2 text-parchment-mute">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {!hideNav && (
         <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-brass/15 bg-gradient-to-b from-wood-950/55 to-wood-950/80 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur-xl backdrop-saturate-150 sm:hidden" /* verre fumé : la page se voit dessous, jusqu'au bord */>

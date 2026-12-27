@@ -16,10 +16,12 @@ interface LibraryCtx {
   saveProfile(p: Partial<Profile>): Promise<string | null>;
   books: Book[];
   error: string | null;
+  dismissError(): void;
   add(b: NewBook): Promise<Book>;
   update(id: string, patch: Partial<Book>): Promise<void>;
   setStatus(book: Book, status: Status): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
+  remove(id: string): Promise<boolean>;
   reload(): Promise<void>;
 }
 
@@ -66,10 +68,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isCloud) return;
     const sb = supabase();
-    sb.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthChecked(true);
-    });
+    sb.auth
+      .getSession()
+      .then(({ data }) => setSession(data.session))
+      .catch(() => setSession(null)) // stockage ou réseau indisponible : on continue comme déconnecté
+      .finally(() => setAuthChecked(true)); // sinon l'app resterait bloquée sur l'écran de chargement
     const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -188,8 +191,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         const saved = await repo.update(id, patch);
         setBooks((xs) => xs.map((b) => (b.id === id ? saved : b)));
       } catch (e) {
+        // On recharge d'abord (annule la mise à jour optimiste) : `reload` efface l'erreur quand il réussit.
+        await reload();
         setError(e instanceof Error ? e.message : "Erreur d'enregistrement");
-        reload();
       }
     },
     [repo, reload],
@@ -202,11 +206,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const remove = useCallback(
     async (id: string) => {
-      setBooks((xs) => xs.filter((b) => b.id !== id));
-      await repo.remove(id);
+      setBooks((xs) => xs.filter((b) => b.id !== id)); // optimiste
+      try {
+        await repo.remove(id);
+        return true;
+      } catch (e) {
+        await reload(); // le livre existe toujours : on le remet
+        setError(e instanceof Error ? e.message : "Suppression impossible");
+        return false;
+      }
     },
-    [repo],
+    [repo, reload],
   );
+
+  const dismissError = useCallback(() => setError(null), []);
 
   const signedOut = isCloud && !session;
   const value: LibraryCtx = {
@@ -217,6 +230,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     saveProfile,
     books: signedOut ? [] : books,
     error,
+    dismissError,
     add,
     update,
     setStatus,

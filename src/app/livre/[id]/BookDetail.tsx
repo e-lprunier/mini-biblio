@@ -120,7 +120,7 @@ export function BookDetail() {
           <div className="flex items-center gap-3">
             <span className="text-parchment-dim">Retirer définitivement ce livre ?</span>
             <button
-              onClick={async () => { await remove(book.id); router.push("/"); }}
+              onClick={async () => { if (await remove(book.id)) router.push("/"); }}
               className="rounded-full bg-leather px-4 py-1.5 text-parchment"
             >
               Oui, retirer

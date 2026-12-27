@@ -54,7 +54,7 @@ npm run dev        # http://localhost:3000 (mode local)
 ### Activer Supabase (comptes, synchronisation, profils publics)
 
 1. Vercel → projet → *Storage* → **Supabase** (intégration) : crée la base et renseigne `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-2. Supabase → *SQL Editor* → exécuter `supabase/migrations/0001_init.sql`.
+2. Supabase → *SQL Editor* → exécuter, dans l'ordre, `supabase/migrations/0001_init.sql` puis `0002_confidentialite.sql` (profils privés non listables, pseudo neutre à l'inscription, images en https).
 3. Supabase → *Authentication → URL Configuration* : Site URL = l'URL de l'app, Redirect URL = `https://<app>/**`.
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.

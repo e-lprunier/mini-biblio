@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronsUp, Heart, Loader2, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/apiFetch";
 import type { Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { spineColor } from "@/components/Shelf";
@@ -58,7 +59,7 @@ export default function RecommendationsPage() {
       }
       setLoading(true);
       const dismissed = await loadDismissed();
-      const r = await fetch("/api/recommandations", {
+      const r = await apiFetch("/api/recommandations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

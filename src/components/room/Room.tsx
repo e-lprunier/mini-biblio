@@ -106,12 +106,20 @@ export function Room({
       /* stockage indisponible */
     }
     setFocus(side);
-    timers.current.push(setTimeout(() => setClose(true), 820));
+    later(() => setClose(true), 820);
   }
 
   function back() {
     setClose(false);
-    timers.current.push(setTimeout(() => setFocus(null), 260));
+    later(() => setFocus(null), 260);
+  }
+
+  /** Une seule transition de caméra à la fois : la précédente est annulée.
+      Sinon un tap juste après « retour » relançait le zoom, puis le `setFocus(null)` en attente tombait en plein zoom. */
+  function later(fn: () => void, ms: number) {
+    timers.current.forEach(clearTimeout);
+    timers.current.length = 0; // on vide le tableau sur place : l'effet de nettoyage en garde la référence
+    timers.current.push(setTimeout(fn, ms));
   }
 
   function pick(book: Book, rect: DOMRect, el: HTMLElement) {

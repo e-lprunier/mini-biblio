@@ -24,10 +24,12 @@ export function PublicProfile() {
     if (!isCloud) return;
     (async () => {
       const sb = supabase();
-      const { data: p } = await sb.from("profiles").select("*").eq("username", username.toLowerCase()).maybeSingle();
+      // Fonction SQL (migration 0002) : un profil privé n'y expose que son pseudo.
+      const { data: found } = await sb.rpc("profile_lookup", { p_username: username.toLowerCase() });
+      const p = Array.isArray(found) ? found[0] : null;
       if (!p) return setState({ status: "missing" });
       const profile = fromProfileRow(p);
-      const mine = session?.user.id === profile.id;
+      const mine = !!profile.id && session?.user.id === profile.id;
       if (!profile.isPublic && !mine) return setState({ status: "private", profile });
       const { data: rows } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
       setState({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)) });
