@@ -235,6 +235,31 @@ def test_one_failing_reader_does_not_stop_the_others():
     assert {c[2]["user_id"] for c in sb.calls if c[0] == "delete"} == {"eq.good"}
 
 
+# ───────── Lot 6 : journaux publics sans titres ni auteurs ─────────
+
+def test_logs_contain_numbers_only(caplog):
+    """Les journaux GitHub Actions du dépôt public ne doivent révéler ni titres, ni auteurs, ni requêtes."""
+    class LeakyGB(FakeGB):
+        def search(self, q, max_results=20, start=0):
+            if self.fail:  # message d'erreur HTTP réaliste : il contient l'URL, donc la requête
+                raise requests.HTTPError(f"429 for url: https://www.googleapis.com/books/v1/volumes?q={q}")
+            return super().search(q, max_results, start)
+
+    emb, sb = FakeEmbedder(), FakeSB()
+    books = _books(emb)
+    gb = LeakyGB()
+    gb.fail = False
+    caplog.set_level("INFO")
+    run.recommend_user("u1", books, set(), gb, emb, sb, dry_run=True, now="2026-12-27T03:23:00+00:00")
+    gb.fail = True
+    run.recommend_all({"u2": books}, {}, gb, emb, sb, dry_run=True)
+    text = caplog.text + "".join(str(r.exc_info) for r in caplog.records if r.exc_info)
+    assert sb.inserted == [] and "recommandation(s)" in caplog.text and "HTTPError" in caplog.text
+    for secret in ["Le Prince", "Machiavel", "cuisine", "politique", "googleapis", "Proche de"]:
+        assert secret not in text, secret
+    assert all(r.exc_info is None for r in caplog.records)
+
+
 class FakeResponse:
     def __init__(self, status, payload=None):
         self.status_code, self.payload = status, payload or {}

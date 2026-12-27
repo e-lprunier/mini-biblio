@@ -31,7 +31,7 @@ interface LibraryCtx {
 const Ctx = createContext<LibraryCtx | null>(null);
 
 /** Pages accessibles sans être connecté. */
-const PUBLIC_PATHS = ["/connexion", "/u/", "/confidentialite", "/conditions"];
+const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/u/", "/confidentialite", "/conditions"];
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
 
 type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean };
@@ -77,7 +77,12 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       .then(({ data }) => setSession(data.session))
       .catch(() => setSession(null)) // stockage ou réseau indisponible : on continue comme déconnecté
       .finally(() => setAuthChecked(true)); // sinon l'app resterait bloquée sur l'écran de chargement
-    const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
+    const { data: sub } = sb.auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      // Lien « mot de passe oublié » arrivé ailleurs que sur /mot-de-passe (adresse de retour non autorisée → page d'accueil) :
+      // on y renvoie quand même, sinon le lecteur serait connecté sans avoir choisi de nouveau mot de passe.
+      if (event === "PASSWORD_RECOVERY" && window.location.pathname !== "/mot-de-passe") window.location.replace("/mot-de-passe");
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
 
