@@ -211,28 +211,18 @@ const box = (s: { left: number; top: number; width: number; height: number }) =>
   height: `${s.height}%`,
 });
 
-/** Lectures en cours : le livre ouvert peint sur la table porte la plus récente, le livre rouge les autres. */
+/** Lectures en cours : le livre ouvert peint sur la table porte la plus récente, le livre rouge les autres.
+    Aucun texte sur la table : seul un fin ruban doré dans le livre ouvert signale une lecture en cours.
+    Sans lecture en cours, la table reste un simple décor. */
 function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: Pick; onOthers: (el: HTMLElement) => void }) {
   const current = reading[0];
   const others = reading.length - 1;
   const glow = useFirstVisitsGlow(!!current);
-  const { openBook, spine, table } = SPOTS;
-
-  // Sous la table, assez bas pour laisser pendre l'étiquette du marque-page
-  const label = { left: `${table.left + table.width / 2}%`, top: "78.5%" };
-  if (!current)
-    return (
-      <span className="room-label" style={label}>
-        Aucune lecture en cours
-      </span>
-    );
+  const { openBook, spine } = SPOTS;
+  if (!current) return null;
 
   return (
     <>
-      <span className="room-label" style={label}>
-        En cours
-        <span className="room-count">{plural(reading.length)}</span>
-      </span>
       <button
         aria-label={`En cours : ${current.title}`}
         className="table-spot"
@@ -240,18 +230,15 @@ function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: 
         onClick={(e) => onPick(current, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
       >
         {glow && <span className="table-glow" aria-hidden />}
-        {/* Marque-page : un ruban doré glissé dans la reliure, et son étiquette de papier */}
+        {/* Marque-page : un fin ruban doré glissé dans la reliure */}
         <span
-          className="bookmark"
+          className="bookmark-ribbon"
           aria-hidden
           style={{
             left: `${((spine.x - openBook.left) / openBook.width) * 100}%`,
             top: `${((spine.y - openBook.top) / openBook.height) * 100}%`,
           }}
-        >
-          <span className="bookmark-ribbon" />
-          <span className="bookmark-tag">{current.title}</span>
-        </span>
+        />
       </button>
 
       {others > 0 && (
@@ -261,11 +248,7 @@ function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: 
           className="table-spot"
           style={box(SPOTS.redBook)}
           onClick={(e) => onOthers(e.currentTarget)}
-        >
-          <span className="table-more" aria-hidden>
-            + {others} autre{others > 1 ? "s" : ""}
-          </span>
-        </button>
+        />
       )}
     </>
   );

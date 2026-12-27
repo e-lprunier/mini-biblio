@@ -43,6 +43,11 @@ const csp = [
 // App essentiellement côté client (données dans le navigateur ou Supabase) :
 // pas besoin de Cache Components.
 const nextConfig: NextConfig = {
+  // Identifiant de ce déploiement, figé dans le code envoyé au navigateur et dans /api/version.
+  // L'app installée compare les deux en revenant au premier plan, pour ne jamais rester sur une ancienne version.
+  env: {
+    NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || "dev",
+  },
   turbopack: {
     rules: {
       "*.css": {
