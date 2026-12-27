@@ -33,12 +33,13 @@ interface LibraryCtx {
 const Ctx = createContext<LibraryCtx | null>(null);
 
 /** Pages accessibles sans être connecté. */
-const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/u/", "/confidentialite", "/conditions"];
+const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/u/", "/invitation/", "/confidentialite", "/conditions"];
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
 
-type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean };
+type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean; invite_code?: string | null };
 export const fromProfileRow = (r: ProfileRow): Profile => ({
   id: r.id, username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url, bio: r.bio, isPublic: r.is_public,
+  inviteCode: r.invite_code ?? null,
 });
 
 /** Pas de couverture, ou seulement une couverture « peut-être » (Open Library par ISBN). */

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { CalendarHeart, Check, Copy, FileUp, Globe, HardDrive, Lock, LogOut } from "lucide-react";
+import { CalendarHeart, Check, Copy, FileUp, Globe, HardDrive, Lock, LogOut, Newspaper, Users } from "lucide-react";
+import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import { Stats } from "@/components/Stats";
@@ -12,6 +13,9 @@ import { DeleteAccount } from "./DeleteAccount";
 
 export default function ProfilePage() {
   const { books, mode, session, profile } = useLibrary();
+  const friends = useFriends(mode === "cloud" ? (session?.user.id ?? null) : null).list;
+  const incoming = friends.filter((r) => r.relation === "recue").length;
+  const count = friends.filter((r) => r.relation === "ami").length;
 
   return (
     <div className="rise mx-auto max-w-2xl space-y-8">
@@ -22,6 +26,32 @@ export default function ProfilePage() {
       )}
 
       <Stats books={books} />
+
+      {mode === "cloud" && (
+        <nav className="grid gap-3 sm:grid-cols-2" aria-label="Amis">
+          <Link href="/profil/amis" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+            <Users size={20} className="shrink-0 text-brass" />
+            <span className="flex-1">
+              <span className="block text-parchment">Amis</span>
+              <span className="block text-sm text-parchment-mute">
+                {count ? `${count} ami${count > 1 ? "s" : ""}` : "Inviter, chercher un pseudo"}
+              </span>
+            </span>
+            {incoming > 0 && (
+              <span className="rounded-full bg-brass px-2 py-0.5 text-xs font-semibold text-wood-950">
+                {incoming} demande{incoming > 1 ? "s" : ""}
+              </span>
+            )}
+          </Link>
+          <Link href="/profil/fil" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+            <Newspaper size={20} className="shrink-0 text-brass" />
+            <span>
+              <span className="block text-parchment">Fil de mes amis</span>
+              <span className="block text-sm text-parchment-mute">Leurs lectures du moment</span>
+            </span>
+          </Link>
+        </nav>
+      )}
 
       <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan et import">
         <Link href="/bilan" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
@@ -107,7 +137,7 @@ function ProfileSettings({ profile }: { profile: Profile }) {
             <p className="text-sm text-parchment-mute">
               {profile.isPublic
                 ? "Tout le monde peut voir tes étagères, tes notes et tes avis via ton lien."
-                : "Toi seul vois tes livres. Les autres ne voient que ton pseudo et ta photo."}
+                : "Toi et tes amis voyez tes livres. Les autres ne voient que ton pseudo, ton nom affiché et ta photo."}
             </p>
           </div>
           <button

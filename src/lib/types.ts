@@ -59,6 +59,8 @@ export interface Profile {
   avatarUrl: string | null;
   bio: string | null;
   isPublic: boolean;
+  /** Code du lien d'invitation personnel (seulement pour son propre profil). */
+  inviteCode?: string | null;
 }
 
 export interface Recommendation extends BookCandidate, WithLanguage {

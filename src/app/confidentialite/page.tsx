@@ -19,6 +19,8 @@ export default function Confidentialite() {
         <li><strong>Profil :</strong> le pseudo, le nom affiché, la bio et le choix public ou privé que vous renseignez.</li>
         <li><strong>Bibliothèque :</strong> les livres que vous ajoutez, leur statut, vos notes et vos avis.</li>
         <li><strong>Recommandations :</strong> les suggestions calculées à partir de vos livres et celles que vous écartez.</li>
+        <li><strong>Amis :</strong> les demandes d&apos;ami envoyées et reçues, vos amis, les lecteurs que vous bloquez, et un lien d&apos;invitation personnel. Un refus est conservé 30 jours, sans que l&apos;autre lecteur en soit informé, pour empêcher une nouvelle demande.</li>
+        <li><strong>Fil d&apos;activité :</strong> quand vous commencez un livre, le terminez (avec votre note) ou l&apos;ajoutez à votre wishlist, un événement est enregistré pour vos amis : titre, auteur, couverture et note. Le texte de vos avis n&apos;y figure jamais. Les livres importés en lot et les lectures anciennes n&apos;y apparaissent pas.</li>
       </ul>
       <p>
         Aucun cookie n&apos;est déposé à des fins publicitaires ou de mesure. Pour savoir quelles pages sont utilisées,
@@ -30,15 +32,27 @@ export default function Confidentialite() {
       <h2>Utilisation</h2>
       <p>
         Ces données servent uniquement à faire fonctionner le service : afficher votre bibliothèque, la synchroniser entre
-        vos appareils, vous proposer des recommandations et, si vous rendez votre profil public, le montrer aux autres
+        vos appareils, vous proposer des recommandations, la partager avec vos amis et, si vous rendez votre profil public, la montrer aux autres
         lecteurs. Elles ne sont ni vendues, ni louées, ni utilisées pour de la publicité.
       </p>
 
       <h2>Visibilité</h2>
       <p>
-        Par défaut, votre bibliothèque n&apos;est visible que par vous. Si vous passez votre profil en public, votre
-        pseudo, votre nom affiché, votre photo, votre bio et vos livres deviennent visibles par toute personne disposant du
-        lien. Vous pouvez le repasser en privé à tout moment depuis la page Profil.
+        Par défaut, votre bibliothèque n&apos;est visible que par vous et par vos amis. Une amitié est réciproque : elle
+        n&apos;existe que si vous acceptez la demande. Vos amis voient alors vos livres, leur statut, vos notes et vos avis,
+        même si votre profil est privé, ainsi que votre fil d&apos;activité. Vous pouvez retirer un ami à tout moment,
+        sans qu&apos;il en soit prévenu.
+      </p>
+      <p>
+        Si vous passez votre profil en public, votre pseudo, votre nom affiché, votre photo, votre bio et vos livres
+        deviennent visibles par toute personne disposant du lien. Vous pouvez le repasser en privé à tout moment depuis la
+        page Profil.
+      </p>
+      <p>
+        Pour qu&apos;on puisse vous ajouter en ami, la recherche par pseudo affiche votre pseudo, votre nom affiché et votre
+        photo, jamais vos livres. Les pseudos attribués automatiquement à l&apos;inscription (« lecteur_… ») n&apos;y
+        apparaissent pas. Votre lien d&apos;invitation montre votre nom et votre photo à qui l&apos;ouvre. Un lecteur que
+        vous bloquez ne peut plus vous trouver, voir votre profil ni vous envoyer de demande.
       </p>
 
       <h2>Hébergement et services tiers</h2>
@@ -54,7 +68,7 @@ export default function Confidentialite() {
       <p>
         Vos données sont conservées tant que votre compte existe. Vous pouvez supprimer vos livres à tout moment dans
         l&apos;application. Pour supprimer votre compte, utilisez « Supprimer mon compte » en bas de la page Profil :
-        votre compte, votre profil, vos livres et vos recommandations sont effacés immédiatement. Une copie peut subsister
+        votre compte, votre profil, vos livres, vos recommandations, vos amitiés et votre fil d&apos;activité sont effacés immédiatement. Une copie peut subsister
         quelques jours dans les sauvegardes automatiques de l&apos;hébergeur, le temps qu&apos;elles soient remplacées. Si vous ne pouvez plus vous
         connecter, écrivez à{" "}
         <a href={`mailto:${CONTACT}`} className="text-brass-light underline underline-offset-4">{CONTACT}</a> :

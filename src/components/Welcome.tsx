@@ -8,6 +8,7 @@ import { searchBooks } from "@/lib/lookup";
 import { findMatch } from "@/lib/normalize";
 import type { Book, BookCandidate } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
+import { PseudoChooser } from "@/components/PseudoChooser";
 
 const GOAL = 3;
 
@@ -90,6 +91,9 @@ export function Welcome({ onStart, onFinish }: { onStart: () => void; onFinish: 
 
       {done ? (
         <div className="flex flex-col items-center gap-3">
+          <div className="w-full pb-2">
+            <PseudoChooser title="Dernière étape : ton pseudo" />
+          </div>
           <Link href="/recommandations" className="btn-brass flex items-center gap-2 px-6 py-3">
             <Sparkles size={18} /> Voir mes recommandations
           </Link>
