@@ -21,5 +21,5 @@ python -m minibiblio_recos.evaluate        # évaluation → eval-results.json (
 | `candidates.py` | mots-clés TF-IDF, requêtes Google Books, filtres langue / résumé |
 | `engine.py` | poids des notes, profil de goût, classement MMR |
 | `run.py` | pipeline complet (lancé chaque nuit par `.github/workflows/recos.yml`) |
-| `evaluate.py` | leave-one-out (livre / auteur), distracteurs faciles et difficiles, références (hasard, TF-IDF, auteur/thèmes), Hit@10 et nDCG@10 avec IC 95 %, effet du MMR |
+| `evaluate.py` | leave-one-out (livre / auteur), distracteurs faciles et difficiles, références (hasard, TF-IDF, auteur/thèmes), Hit@10 et nDCG@10 avec IC 95 %, hasard exact et tests appariés, effet du MMR |
 | `../tests/test_recos.py` | tests avec un faux modèle d'embeddings (sans réseau) |
