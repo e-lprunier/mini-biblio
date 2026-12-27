@@ -183,9 +183,9 @@ export class SupabaseRepo implements BookRepo {
     return out;
   }
   async update(id: string, patch: Partial<Book>) {
+    // Quand le titre, l'auteur, les thèmes ou le résumé changent, le trigger books_embedding_obsolete remet l'embedding
+    // à null (le moteur de recos le recalculera). Le navigateur n'a plus le droit d'écrire cette colonne (migration 0009).
     const row: Record<string, unknown> = toRow(patch);
-    // Le contenu change : l'embedding devient obsolète, le moteur de recos le recalculera.
-    if ("summary" in patch || "title" in patch || "categories" in patch) row.embedding = null;
     const { data, error } = await supabase()
       .from("books")
       .update(row)

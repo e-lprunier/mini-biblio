@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0008), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0009), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -240,6 +240,50 @@ test("sagas : bornes, et le fil ignore la saga", async () => {
   assert.equal((await admin("select count(*)::int n from public.activity where book_id = $1", [id]))[0].n, before);
   await assert.rejects(as("alice", "update public.books set series_index = -1 where id = $1", [id]));
   await assert.rejects(as("alice", "update public.books set series = repeat('x', 201) where id = $1", [id]));
+});
+
+test("deux comptes sans lien : ni lecture, ni modification, ni suppression chez l'autre", async () => {
+  const [{ id }] = await admin("select id from public.books where user_id = $1 limit 1", [ids.alice]);
+  assert.equal((await as("eve", "select id from public.books where id = $1", [id])).length, 0);
+  assert.equal((await as("eve", "update public.books set title = 'pirate' where id = $1 returning id", [id])).length, 0);
+  assert.equal((await as("eve", "delete from public.books where id = $1 returning id", [id])).length, 0);
+  assert.equal((await as("eve", "update public.profiles set bio = 'pirate' where id = $1 returning id", [ids.alice])).length, 0);
+  assert.equal((await as("eve", "select id from public.profiles where id = $1", [ids.alice])).length, 0, "profil privé invisible");
+  await as("alice", "insert into public.rec_dismissed (rec_key) values ('cle-alice')");
+  assert.equal((await as("eve", "select rec_key from public.rec_dismissed")).length, 0);
+  assert.equal((await as("eve", "delete from public.rec_dismissed returning rec_key")).length, 0);
+  assert.equal((await admin("select title from public.books where id = $1", [id]))[0].title, "Livre de alice");
+});
+
+test("valeurs « fiables » : user_id, id, dates, embedding, invitation et recos hors d'atteinte", async () => {
+  const [{ id }] = await admin("select id from public.books where user_id = $1 limit 1", [ids.alice]);
+  for (const set of ["user_id = '" + ids.bob + "'", "id = gen_random_uuid()", "created_at = now() - interval '9 years'", "updated_at = now()", "embedding = null", "embedding_model = 'faux'"])
+    await assert.rejects(as("alice", `update public.books set ${set} where id = $1`, [id]), /permission denied/, set);
+  await assert.rejects(as("alice", "insert into public.books (title, author, status, user_id) values ('x', 'y', 'pile', $1)", [ids.bob]), /permission denied/);
+  await assert.rejects(as("alice", "insert into public.books (title, author, status, embedding_model) values ('x', 'y', 'pile', 'faux')"), /permission denied/);
+  for (const set of ["invite_code = 'choisi'", "created_at = now()", "avatar_url = 'https://exemple.test/a.png'", "id = gen_random_uuid()"])
+    await assert.rejects(as("alice", `update public.profiles set ${set} where id = $1`, [ids.alice]), /permission denied/, set);
+  await assert.rejects(as("alice", "insert into public.recommendations (user_id, title) values ($1, 'x')", [ids.alice]), /permission denied/);
+  await assert.rejects(as(null, "insert into public.books (title, author, status) values ('x', 'y', 'pile')"), /permission denied/);
+  // Ce que l'app fait reste permis : import avec sa date, modification, profil, upsert d'une reco écartée.
+  await as("alice", "insert into public.books (title, author, status, created_at) values ('Importé', 'A', 'lu', '2020-01-01')");
+  await admin("update public.books set embedding_model = 'm' where id = $1", [id]);
+  await as("alice", "update public.books set title = 'Livre de alice', review = 'ok' where id = $1", [id]);
+  assert.equal((await admin("select embedding_model from public.books where id = $1", [id]))[0].embedding_model, "m", "titre identique : embedding gardé");
+  await as("alice", "update public.books set summary = 'nouveau résumé' where id = $1", [id]);
+  assert.equal((await admin("select embedding_model from public.books where id = $1", [id]))[0].embedding_model, null, "contenu changé : embedding obsolète");
+  await as("alice", "update public.profiles set bio = 'Lectrice', display_name = 'Alice' where id = $1", [ids.alice]);
+  await as("alice", "insert into public.rec_dismissed (rec_key) values ('cle-alice') on conflict (user_id, rec_key) do update set rec_key = excluded.rec_key");
+});
+
+test("bornes côté base : textes trop longs refusés", async () => {
+  const [{ id }] = await admin("select id from public.books where user_id = $1 limit 1", [ids.alice]);
+  for (const set of ["title = repeat('x', 501)", "title = '   '", "author = repeat('x', 301)", "review = repeat('x', 5001)", "summary = repeat('x', 20001)",
+                     "isbn = repeat('9', 21)", "page_count = -1", "published_year = 3000", "categories = array_fill('x'::text, array[21])"])
+    await assert.rejects(as("alice", `update public.books set ${set} where id = $1`, [id]), /violates check constraint/, set);
+  await assert.rejects(as("alice", "update public.profiles set bio = repeat('x', 501) where id = $1", [ids.alice]), /violates check constraint/);
+  await assert.rejects(as("alice", "update public.profiles set display_name = repeat('x', 101) where id = $1", [ids.alice]), /violates check constraint/);
+  await assert.rejects(as("alice", "insert into public.rec_dismissed (rec_key) values (repeat('x', 301))"), /violates check constraint/);
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

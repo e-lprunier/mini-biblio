@@ -59,6 +59,10 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: csp },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "X-Frame-Options", value: "DENY" }, // pour les vieux navigateurs ; les récents lisent frame-ancestors
+          // Caméra réservée au site lui-même (jamais à un contenu tiers). Pas de règle propre à /ajouter :
+          // l'app change de page sans recharger le document, la politique de la première page chargée resterait en vigueur
+          // et le scanner serait bloqué en arrivant depuis l'accueil.
           { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
         ],
       },

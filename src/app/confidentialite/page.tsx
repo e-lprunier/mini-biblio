@@ -30,7 +30,7 @@ export default function Confidentialite() {
         le site compte les visites de façon agrégée avec Vercel Web Analytics : pas de cookie, pas d&apos;identifiant
         conservé d&apos;un jour à l&apos;autre, et aucune donnée de votre bibliothèque n&apos;est transmise.
       </p>
-      <p>La caméra ne sert qu&apos;à lire le code-barres : aucune image n&apos;est envoyée ni enregistrée.</p>
+      <p>Le scanner lit le code-barres directement dans votre navigateur : l&apos;image de la caméra n&apos;est ni envoyée ni enregistrée. Seule une photo que vous choisissez d&apos;envoyer pour « Ajouter par photo » quitte votre appareil (voir Anthropic ci-dessous).</p>
 
       <h2>Utilisation</h2>
       <p>
@@ -66,13 +66,14 @@ export default function Confidentialite() {
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
         <li><strong>Anthropic (Claude)</strong>, seulement si vous ajoutez un livre par photo : la photo, réduite, lui est envoyée pour lire le titre, l&apos;auteur et l&apos;ISBN. Mini-biblio ne l&apos;enregistre pas ; Anthropic la traite selon sa <a href="https://www.anthropic.com/legal/privacy" className="text-brass underline underline-offset-4">politique de confidentialité</a>.</li>
         <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
+        <li><strong>GitHub :</strong> le calcul des recommandations tourne chaque nuit sur les serveurs de GitHub Actions. Il lit les titres, auteurs, thèmes et résumés de vos livres, ainsi que vos statuts et vos notes, pour calculer vos suggestions ; rien n&apos;y est conservé après le calcul et les journaux n&apos;affichent ni titre ni adresse.</li>
       </ul>
 
       <h2>Conservation et suppression</h2>
       <p>
         Vos données sont conservées tant que votre compte existe. Vous pouvez supprimer vos livres à tout moment dans
         l&apos;application. Pour supprimer votre compte, utilisez « Supprimer mon compte » en bas de la page Profil :
-        votre compte, votre profil, vos livres, vos recommandations, vos amitiés et votre fil d&apos;activité sont effacés immédiatement. Une copie peut subsister
+        votre compte, votre profil, vos livres, vos citations, vos prêts, vos recommandations, vos amitiés et votre fil d&apos;activité sont effacés immédiatement. Une copie peut subsister
         quelques jours dans les sauvegardes automatiques de l&apos;hébergeur, le temps qu&apos;elles soient remplacées. Si vous ne pouvez plus vous
         connecter, écrivez à{" "}
         <a href={`mailto:${CONTACT}`} className="text-brass-light underline underline-offset-4">{CONTACT}</a> :

@@ -182,6 +182,7 @@ function ReviewBox({ initial, onSave }: { initial: string; onSave: (v: string | 
         }}
         onBlur={save}
         rows={4}
+        maxLength={5000}
         aria-label="Mon avis"
         aria-describedby="review-state"
         placeholder="Ce que j'en ai pensé…"
