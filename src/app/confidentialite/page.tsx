@@ -20,7 +20,12 @@ export default function Confidentialite() {
         <li><strong>Bibliothèque :</strong> les livres que vous ajoutez, leur statut, vos notes et vos avis.</li>
         <li><strong>Recommandations :</strong> les suggestions calculées à partir de vos livres et celles que vous écartez.</li>
       </ul>
-      <p>Aucun cookie publicitaire ni outil de suivi n&apos;est utilisé. La caméra ne sert qu&apos;à lire le code-barres : aucune image n&apos;est envoyée ni enregistrée.</p>
+      <p>
+        Aucun cookie n&apos;est déposé à des fins publicitaires ou de mesure. Pour savoir quelles pages sont utilisées,
+        le site compte les visites de façon agrégée avec Vercel Web Analytics : pas de cookie, pas d&apos;identifiant
+        conservé d&apos;un jour à l&apos;autre, et aucune donnée de votre bibliothèque n&apos;est transmise.
+      </p>
+      <p>La caméra ne sert qu&apos;à lire le code-barres : aucune image n&apos;est envoyée ni enregistrée.</p>
 
       <h2>Utilisation</h2>
       <p>
@@ -39,7 +44,7 @@ export default function Confidentialite() {
       <h2>Hébergement et services tiers</h2>
       <ul>
         <li><strong>Supabase</strong> (base de données et connexion), hébergé dans l&apos;Union européenne (Paris).</li>
-        <li><strong>Vercel</strong> (hébergement du site).</li>
+        <li><strong>Vercel</strong> (hébergement du site et mesure d&apos;audience agrégée, sans cookie).</li>
         <li><strong>Cloudflare Turnstile</strong> (vérification anti-robot) sur les formulaires de connexion, d&apos;inscription et de mot de passe oublié : Cloudflare analyse des signaux techniques du navigateur pour distinguer un humain d&apos;un robot, sans cookie publicitaire.</li>
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
         <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>

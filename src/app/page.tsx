@@ -2,14 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { useLibrary } from "@/lib/library";
-import { ClassicLibrary, Empty, Loading } from "@/components/ClassicLibrary";
+import { ClassicLibrary, Loading } from "@/components/ClassicLibrary";
 import { Room } from "@/components/room/Room";
+import { Welcome } from "@/components/Welcome";
 
 const KEY = "mini-biblio:accueil";
 
 export default function LibraryPage() {
   const { books, ready } = useLibrary();
   const [mode, setMode] = useState<"piece" | "liste">("piece");
+  // Accueil en cours : on le garde affiché après le premier ajout, jusqu'à ce que le lecteur choisisse d'entrer.
+  const [welcoming, setWelcoming] = useState(false);
 
   useEffect(() => {
     try {
@@ -29,7 +32,8 @@ export default function LibraryPage() {
   }
 
   if (!ready) return <Loading />;
-  if (books.length === 0) return <Empty />;
+  if (books.length === 0 || welcoming)
+    return <Welcome onStart={() => setWelcoming(true)} onFinish={() => setWelcoming(false)} />;
   return (
     <>
       {/* Titre pour les lecteurs d'écran : la pièce et la liste n'en affichent pas */}

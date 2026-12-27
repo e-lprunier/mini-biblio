@@ -23,7 +23,8 @@ const IMAGE_HOSTS = [
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${isDev ? " 'unsafe-eval'" : ""}`,
+  // En production, la mesure d'audience Vercel est servie par le site lui-même (/_vercel/insights) : 'self' suffit.
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${isDev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${IMAGE_HOSTS}`,
   "font-src 'self' data:",

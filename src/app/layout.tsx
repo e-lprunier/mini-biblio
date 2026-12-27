@@ -8,6 +8,7 @@ import "@fontsource/eb-garamond/600.css";
 import "./globals.css";
 import { LibraryProvider } from "@/lib/library";
 import { AppShell } from "@/components/AppShell";
+import { Analytics } from "@vercel/analytics/next";
 
 export const metadata: Metadata = {
   // Chaque page a son titre (onglet, historique, lecteurs d'écran) : « Wishlist · Mini-biblio ».
@@ -30,6 +31,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <LibraryProvider>
           <AppShell>{children}</AppShell>
         </LibraryProvider>
+        {/* Mesure d'audience Vercel : pages vues agrégées, sans cookie ni identifiant persistant */}
+        <Analytics />
       </body>
     </html>
   );
