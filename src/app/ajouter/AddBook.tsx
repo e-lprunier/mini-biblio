@@ -10,6 +10,7 @@ import { cleanIsbn, findMatch } from "@/lib/normalize";
 import { statusLabel, type BookCandidate, type Status } from "@/lib/types";
 import { Scanner } from "@/components/Scanner";
 import { BookCover } from "@/components/BookCover";
+import { EmptyState } from "@/components/EmptyState";
 import { StatusPicker } from "@/components/StatusPicker";
 
 type Mode = "scan" | "search" | "photo";
@@ -52,7 +53,7 @@ export function AddBook() {
             onClick={() => id !== "photo" && setMode(id)}
             disabled={id === "photo"}
             className={`relative flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
-              mode === id ? "bg-leather text-parchment ring-1 ring-brass/40" : "text-parchment-dim"
+              mode === id ? "bg-brass/15 text-brass-light ring-1 ring-brass/50" : "text-parchment-dim"
             } disabled:cursor-not-allowed disabled:opacity-45`}
           >
             <Icon size={17} /> {label}
@@ -111,15 +112,17 @@ function SearchPanel({ onPick }: { onPick: (c: BookCandidate) => void }) {
   const [results, setResults] = useState<BookCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [manual, setManual] = useState(false);
+  const [failed, setFailed] = useState(false);
   const seq = useRef(0);
 
   useEffect(() => {
     const id = ++seq.current;
     if (q.trim().length < 3) return;
     const t = setTimeout(async () => {
-      const r = await searchBooks(q).catch(() => [] as BookCandidate[]);
+      const r = await searchBooks(q).catch(() => null);
       if (id === seq.current) {
-        setResults(r);
+        setFailed(r === null); // panne réseau ou API : ne pas dire « aucun livre »
+        setResults(r ?? []);
         setLoading(false);
       }
     }, 350);
@@ -152,6 +155,16 @@ function SearchPanel({ onPick }: { onPick: (c: BookCandidate) => void }) {
           </li>
         ))}
       </ul>
+
+      {q.trim().length >= 3 && !loading && results.length === 0 && (
+        <EmptyState art="search" title={failed ? "La recherche n'a pas abouti" : "Aucun livre ne répond à ce nom"} className="py-4">
+          <p className="max-w-xs text-sm text-parchment-dim">
+            {failed
+              ? "Vérifie ta connexion puis modifie un mot pour relancer, ou ajoute le livre à la main."
+              : "Vérifie l'orthographe, essaie le nom de l'auteur seul, ou ajoute-le à la main."}
+          </p>
+        </EmptyState>
+      )}
 
       <button onClick={() => setManual(true)} className="flex w-full items-center justify-center gap-2 py-3 text-brass hover:text-brass-light">
         <PenLine size={16} /> Introuvable ? L&apos;ajouter à la main

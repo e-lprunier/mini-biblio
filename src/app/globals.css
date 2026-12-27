@@ -505,3 +505,39 @@ body::before {
     scroll-behavior: auto !important;
   }
 }
+
+/* ───────── Lot 13 : design ───────── */
+
+/* Couverture de secours : plat de reliure cuir, grain, mors et filets dorés */
+.cover-leather {
+  background:
+    radial-gradient(120% 80% at 30% 20%, rgba(255, 255, 255, 0.07), transparent 60%),
+    repeating-linear-gradient(115deg, rgba(0, 0, 0, 0.06) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(25deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 4px),
+    linear-gradient(160deg, color-mix(in srgb, var(--leather) 100%, #fff 6%), color-mix(in srgb, var(--leather) 75%, #000));
+}
+/* Mors : la bande près du dos, avec ses nerfs dorés */
+.cover-leather .mors {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.15) 70%, rgba(230, 203, 143, 0.25) 92%, rgba(0, 0, 0, 0.35));
+}
+.cover-leather .mors i {
+  position: absolute;
+  left: 0;
+  right: 18%;
+  height: 2px;
+  border-top: 1px solid rgba(230, 203, 143, 0.55);
+  border-bottom: 1px solid rgba(230, 203, 143, 0.35);
+}
+/* Cadre doré à double filet, coins fleuronnés */
+.cover-leather .frame {
+  border: 1px solid rgba(230, 203, 143, 0.55);
+  box-shadow: inset 0 0 0 3px transparent, inset 0 0 0 4px rgba(230, 203, 143, 0.35);
+}
+.cover-leather .corner {
+  position: absolute;
+  width: 0.55em;
+  height: 0.55em;
+  color: rgba(230, 203, 143, 0.7);
+  font-size: clamp(0.5rem, 9cqw, 1rem);
+  line-height: 1;
+}
