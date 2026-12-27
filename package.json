@@ -11,6 +11,7 @@
     "test:unit": "node --import jiti/register --test src/lib/*.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource/cormorant-garamond": "^5.3.1",
     "@fontsource/eb-garamond": "^5.3.1",
     "@supabase/supabase-js": "^2.120.0",

@@ -64,6 +64,7 @@ export default function Confidentialite() {
         <li><strong>Vercel</strong> (hébergement du site et mesure d&apos;audience agrégée, sans cookie).</li>
         <li><strong>Cloudflare Turnstile</strong> (vérification anti-robot) sur les formulaires de connexion, d&apos;inscription et de mot de passe oublié : Cloudflare analyse des signaux techniques du navigateur pour distinguer un humain d&apos;un robot, sans cookie publicitaire.</li>
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
+        <li><strong>Anthropic (Claude)</strong>, seulement si vous ajoutez un livre par photo : la photo, réduite, lui est envoyée pour lire le titre, l&apos;auteur et l&apos;ISBN. Mini-biblio ne l&apos;enregistre pas ; Anthropic la traite selon sa <a href="https://www.anthropic.com/legal/privacy" className="text-brass underline underline-offset-4">politique de confidentialité</a>.</li>
         <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
       </ul>
 
