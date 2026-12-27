@@ -20,7 +20,7 @@ export function Stats({ books }: { books: Book[] }) {
     <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <Stat label="Livres lus" value={s.read} />
       <Stat label={`Lus en ${s.year}`} value={s.readThisYear} />
-      <Stat label="Note moyenne" value={s.avg ? s.avg.toFixed(1) + " ★" : "—"} />
+      <Stat label="Note moyenne" value={s.avg ? s.avg.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " ★" : "—"} />
       <Stat label="Possédés" value={s.owned} />
     </section>
   );

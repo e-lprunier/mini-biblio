@@ -50,8 +50,8 @@ export default function WishlistPage() {
                       <p className="leading-tight text-parchment line-clamp-1">{b.title}</p>
                       <p className="text-sm italic text-parchment-mute line-clamp-1">{b.author}</p>
                     </Link>
-                    <a href={l.store[0].url} target="_blank" rel="noopener noreferrer" aria-label="Trouver en librairie" className="btn-ghost p-2"><MapPin size={17} /></a>
-                    <a href={l.online[0].url} target="_blank" rel="noopener noreferrer" aria-label="Acheter en ligne" className="btn-ghost p-2"><ShoppingBag size={17} /></a>
+                    <a href={l.store[0].url} target="_blank" rel="noopener noreferrer" aria-label="Trouver en librairie" className="hit btn-ghost p-2"><MapPin size={17} /></a>
+                    <a href={l.online[0].url} target="_blank" rel="noopener noreferrer" aria-label="Acheter en ligne" className="hit btn-ghost p-2"><ShoppingBag size={17} /></a>
                   </li>
                 );
               })}

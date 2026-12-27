@@ -10,8 +10,9 @@ import { LibraryProvider } from "@/lib/library";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "Mini-biblio",
-  description: "Ma bibliothèque personnelle — wishlist, pile à lire, lectures et notes.",
+  // Chaque page a son titre (onglet, historique, lecteurs d'écran) : « Wishlist · Mini-biblio ».
+  title: { default: "Mini-biblio", template: "%s · Mini-biblio" },
+  description: "Ma bibliothèque personnelle — wishlist, livres à lire, lectures et notes.",
   appleWebApp: { capable: true, title: "Mini-biblio", statusBarStyle: "black-translucent" },
 };
 

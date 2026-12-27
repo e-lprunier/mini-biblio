@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/LegalPage";
 
-export const metadata: Metadata = { title: "Confidentialité · Mini-biblio" };
+export const metadata: Metadata = { title: "Confidentialité" };
 
 const CONTACT = "prunier.louis1@gmail.com";
 
