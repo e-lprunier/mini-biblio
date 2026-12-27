@@ -28,6 +28,8 @@ export interface Book {
   review: string | null;
   startedAt: string | null; // YYYY-MM-DD
   finishedAt: string | null;
+  /** Page atteinte dans une lecture en cours. */
+  currentPage: number | null;
   createdAt: string; // ISO
   updatedAt: string;
 }
@@ -61,6 +63,8 @@ export interface Profile {
   isPublic: boolean;
   /** Code du lien d'invitation personnel (seulement pour son propre profil). */
   inviteCode?: string | null;
+  /** Nombre de livres que le lecteur se fixe pour l'année (null = pas d'objectif). */
+  readingGoal?: number | null;
 }
 
 export interface Recommendation extends BookCandidate, WithLanguage {

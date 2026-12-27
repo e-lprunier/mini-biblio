@@ -8,6 +8,7 @@ import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
 import { BookCover } from "@/components/BookCover";
 import { Stars } from "@/components/Stars";
+import { ProgressEditor } from "@/components/ReadingProgress";
 import { StatusPicker } from "@/components/StatusPicker";
 import { spineColor } from "@/components/Shelf";
 
@@ -140,6 +141,7 @@ export function BookReveal({ book, from, onClose }: { book: Book; from: DOMRect;
           <div className="no-scrollbar flex-1 space-y-3 overflow-y-auto px-4 pb-4">
             <Stars value={live.rating} onChange={(rating) => update(live.id, { rating })} size={24} />
             <StatusPicker value={live.status} onChange={(s) => setStatus(live, s)} />
+            {live.status === "en_cours" && <ProgressEditor key={`${live.id}-${live.pageCount}`} book={live} compact />}
             {live.summary ? (
               <p className="text-[0.95rem] leading-relaxed text-parchment-dim">{live.summary}</p>
             ) : (

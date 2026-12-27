@@ -32,6 +32,7 @@ function build(b: NewBook, id: string): Book {
     review: b.review ?? null,
     startedAt: b.startedAt ?? null,
     finishedAt: b.finishedAt ?? null,
+    currentPage: null,
     createdAt: b.createdAt ?? now(),
     updatedAt: now(),
   };
@@ -85,7 +86,7 @@ export class LocalRepo implements BookRepo {
 /* ---------- Mode cloud (Supabase) ---------- */
 
 /** Toutes les colonnes sauf `embedding` (384 nombres par livre, inutile côté app). */
-export const BOOK_COLUMNS = "id,user_id,isbn,title,author,categories,summary,cover_url,publisher,published_year,page_count,status,owned,rating,review,started_at,finished_at,created_at,updated_at";
+export const BOOK_COLUMNS = "id,user_id,isbn,title,author,categories,summary,cover_url,publisher,published_year,page_count,status,owned,rating,review,started_at,finished_at,current_page,created_at,updated_at";
 
 export type Row = {
   id: string;
@@ -104,6 +105,7 @@ export type Row = {
   review: string | null;
   started_at: string | null;
   finished_at: string | null;
+  current_page: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -125,6 +127,7 @@ export const fromRow = (r: Row): Book => ({
   review: r.review,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
+  currentPage: r.current_page ?? null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -135,7 +138,7 @@ function toRow(b: Partial<Book>): Partial<Row> {
     summary: "summary", coverUrl: "cover_url", publisher: "publisher",
     publishedYear: "published_year", pageCount: "page_count", status: "status",
     owned: "owned", rating: "rating", review: "review", startedAt: "started_at",
-    finishedAt: "finished_at", createdAt: "created_at",
+    finishedAt: "finished_at", currentPage: "current_page", createdAt: "created_at",
   };
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(b)) if (k in map && v !== undefined) out[map[k]] = v;

@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0005), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0006), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -190,6 +190,21 @@ test("limite : 20 demandes par 24 h", async () => {
   const sent = await admin("select count(*)::int n from public.notification_events where actor_id = $1 and kind = 'friend_request'", [ids.carol]);
   for (let i = 0; i < 20 - sent[0].n; i++) await as("carol", "select public.send_friend_request($1)", [`cible${i}`]);
   await assert.rejects(as("carol", "select public.send_friend_request('eve')"), /Trop de demandes/); // 21e lecteur distinct
+});
+
+test("progression et objectif : bornes, et le fil ignore les pages", async () => {
+  const [{ id }] = await as("bob", "select id from public.books where title = 'Livre de bob'");
+  await as("bob", "update public.books set status = 'en_cours' where id = $1", [id]);
+  const [{ n: before }] = await admin("select count(*)::int n from public.activity where book_id = $1", [id]);
+  await as("bob", "update public.books set current_page = 120 where id = $1", [id]);
+  const [{ n: after }] = await admin("select count(*)::int n from public.activity where book_id = $1", [id]);
+  assert.equal(after, before);
+  await assert.rejects(as("bob", "update public.books set current_page = -1 where id = $1", [id]));
+  await as("bob", "update public.profiles set reading_goal = 24 where id = $1", [ids.bob]);
+  await assert.rejects(as("bob", "update public.profiles set reading_goal = 0 where id = $1", [ids.bob]));
+  // impossible de fixer l'objectif d'un autre lecteur
+  await as("alice", "update public.profiles set reading_goal = 99 where id = $1", [ids.bob]);
+  assert.equal((await admin("select reading_goal from public.profiles where id = $1", [ids.bob]))[0].reading_goal, 24);
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

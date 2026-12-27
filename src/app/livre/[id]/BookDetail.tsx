@@ -11,6 +11,7 @@ import { useLibrary } from "@/lib/library";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { BookCover } from "@/components/BookCover";
 import { StatusPicker } from "@/components/StatusPicker";
+import { ProgressEditor } from "@/components/ReadingProgress";
 import { Stars } from "@/components/Stars";
 import { BuyLinks } from "@/components/BuyLinks";
 
@@ -67,6 +68,7 @@ export function BookDetail() {
 
       <section className="panel space-y-4 p-4">
         <StatusPicker value={book.status} onChange={(s) => setStatus(book, s)} />
+        {book.status === "en_cours" && <ProgressEditor key={`${book.id}-${book.pageCount}`} book={book} />}
         <label className="flex items-center gap-3 text-parchment-dim">
           <input
             type="checkbox"

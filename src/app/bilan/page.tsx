@@ -8,6 +8,7 @@ import type { Book } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { Stars } from "@/components/Stars";
 import { Loading } from "@/components/ClassicLibrary";
+import { ProgressBar } from "@/components/ReadingProgress";
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 const MONTH_NAMES = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -39,7 +40,7 @@ function yearReview(books: Book[], year: number) {
 }
 
 export default function YearPage() {
-  const { ready, books, update, profile } = useLibrary();
+  const { ready, books, update, profile, readingGoal } = useLibrary();
   const thisYear = new Date().getFullYear();
   const years = useMemo(() => {
     const ys = new Set([thisYear]);
@@ -110,6 +111,14 @@ export default function YearPage() {
               <br />
               {r.read.length > 1 ? "livres lus" : "livre lu"}
             </p>
+            {readingGoal && year === thisYear && (
+              <div className="mx-auto max-w-xs space-y-1.5 pt-1">
+                <ProgressBar value={Math.min(1, r.read.length / readingGoal)} />
+                <p className="text-sm text-parchment-mute">
+                  {r.read.length >= readingGoal ? `Objectif de ${readingGoal} livres atteint ✦` : `Objectif : ${readingGoal} livres`}
+                </p>
+              </div>
+            )}
             {r.pages > 0 && (
               <p className="text-parchment-dim">
                 {r.pagesComplete ? "soit " : "soit au moins "}

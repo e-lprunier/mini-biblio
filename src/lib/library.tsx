@@ -32,9 +32,14 @@ interface LibraryCtx {
   notify(text: string, undo?: () => void): void;
   dismissToast(): void;
   reload(): Promise<void>;
+  /** Objectif de lecture de l'année (profil en ligne, ou cet appareil en mode local). */
+  readingGoal: number | null;
+  setReadingGoal(n: number | null): Promise<string | null>;
   /** Affiche un message d'erreur dans le bandeau de l'app. */
   reportError(msg: string): void;
 }
+
+const GOAL_KEY = "mini-biblio:objectif";
 
 export type Toast = { id: number; text: string; undo?: () => void };
 /** Durée pendant laquelle « Annuler » reste possible. */
@@ -46,10 +51,11 @@ const Ctx = createContext<LibraryCtx | null>(null);
 const PUBLIC_PATHS = ["/connexion", "/mot-de-passe", "/u/", "/invitation/", "/confidentialite", "/conditions"];
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => p === x || p.startsWith(x));
 
-type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean; invite_code?: string | null };
+type ProfileRow = { id: string; username: string; display_name: string; avatar_url: string | null; bio: string | null; is_public: boolean; invite_code?: string | null; reading_goal?: number | null };
 export const fromProfileRow = (r: ProfileRow): Profile => ({
   id: r.id, username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url, bio: r.bio, isPublic: r.is_public,
   inviteCode: r.invite_code ?? null,
+  readingGoal: r.reading_goal ?? null,
 });
 
 /** Pas de couverture, ou seulement une couverture « peut-être » (Open Library par ISBN). */
@@ -164,6 +170,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (p.displayName !== undefined) row.display_name = p.displayName;
       if (p.bio !== undefined) row.bio = p.bio;
       if (p.isPublic !== undefined) row.is_public = p.isPublic;
+      if (p.readingGoal !== undefined) row.reading_goal = p.readingGoal;
       const { data, error } = await supabase().from("profiles").update(row).eq("id", session.user.id).select().single();
       if (error) return error.code === "23505" ? "Ce pseudo est déjà pris." : error.code === "23514" ? "Pseudo invalide : 3 à 30 caractères, minuscules, chiffres, « . » ou « _ »." : error.message;
       setProfile(fromProfileRow(data as ProfileRow));
@@ -262,6 +269,34 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [repo, reload],
   );
 
+  /* ---------- Objectif annuel ---------- */
+
+  const [localGoal, setLocalGoal] = useState<number | null>(null);
+  useEffect(() => {
+    if (isCloud) return;
+    try {
+      const n = Number(localStorage.getItem(GOAL_KEY));
+      if (n > 0) setLocalGoal(n); // eslint-disable-line react-hooks/set-state-in-effect -- lecture unique du stockage local après hydratation
+    } catch {
+      /* stockage indisponible */
+    }
+  }, []);
+  const readingGoal = isCloud ? (profile?.readingGoal ?? null) : localGoal;
+  const setReadingGoal = useCallback(
+    async (n: number | null) => {
+      if (isCloud) return saveProfile({ readingGoal: n });
+      setLocalGoal(n);
+      try {
+        if (n) localStorage.setItem(GOAL_KEY, String(n));
+        else localStorage.removeItem(GOAL_KEY);
+      } catch {
+        /* stockage indisponible */
+      }
+      return null;
+    },
+    [saveProfile],
+  );
+
   /* ---------- Messages et annulation ---------- */
 
   const [toast, setToast] = useState<Toast | null>(null);
@@ -283,12 +318,21 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       // Valeurs d'avant, pour « Annuler » (seulement les champs modifiés)
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, book[k as keyof Book]])) as Partial<Book>;
       await update(book.id, patch);
-      notify(`Rangé dans « ${statusLabel(status)} »`, () => {
+      // Félicitation le jour où l'objectif de l'année est atteint (une fois, pas de rappel ensuite)
+      const year = String(new Date().getFullYear());
+      const finished = patch.finishedAt ?? book.finishedAt;
+      const goalReached =
+        status === "lu" &&
+        readingGoal &&
+        finished?.startsWith(year) &&
+        books.filter((b) => b.id !== book.id && b.status === "lu" && b.finishedAt?.startsWith(year)).length + 1 === readingGoal;
+      const text = goalReached ? `Objectif ${year} atteint : ${readingGoal} livres lus. Bravo !` : `Rangé dans « ${statusLabel(status)} »`;
+      notify(text, () => {
         dismissToast();
         update(book.id, before);
       });
     },
-    [update, notify, dismissToast],
+    [update, notify, dismissToast, books, readingGoal],
   );
 
 
@@ -371,6 +415,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     // Profil et livres d'un autre compte (avant déconnexion) ne sont jamais exposés (F5).
     profile: isCloud && profile?.id === uid ? profile : null,
     saveProfile,
+    readingGoal,
+    setReadingGoal,
     books: loaded ? books : [],
     error,
     dismissError,
