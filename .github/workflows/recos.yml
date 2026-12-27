@@ -60,7 +60,14 @@ jobs:
           GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
         run: python -m minibiblio_recos.run ${{ inputs.dry_run && '--dry-run' || '' }}
 
-      - name: Évaluation (leave-one-out)
+      # Distracteurs « faciles » figés : récupérés une fois, puis réutilisés chaque nuit (même pool, résultats comparables).
+      - name: Cache des distracteurs de l'évaluation
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: recos/eval-cache
+          key: eval-distracteurs-faciles-v1
+
+      - name: Évaluation (leave-one-out, résumé dans l'onglet Actions)
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

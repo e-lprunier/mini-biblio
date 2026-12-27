@@ -12,7 +12,7 @@ export GOOGLE_BOOKS_API_KEY=...
 
 python -m minibiblio_recos.run --dry-run   # calcule et affiche, sans écrire
 python -m minibiblio_recos.run             # écrit dans la table `recommendations`
-python -m minibiblio_recos.evaluate        # évaluation leave-one-out → eval-results.json
+python -m minibiblio_recos.evaluate        # évaluation → eval-results.json (+ --readme ../README.md pour régénérer le tableau)
 ```
 
 | Fichier | Rôle |
@@ -21,5 +21,5 @@ python -m minibiblio_recos.evaluate        # évaluation leave-one-out → eval-
 | `candidates.py` | mots-clés TF-IDF, requêtes Google Books, filtres langue / résumé |
 | `engine.py` | poids des notes, profil de goût, classement MMR |
 | `run.py` | pipeline complet (lancé chaque nuit par `.github/workflows/recos.yml`) |
-| `evaluate.py` | validation leave-one-out : Hit Rate@10, rang médian, MRR |
+| `evaluate.py` | leave-one-out (livre / auteur), distracteurs faciles et difficiles, références (hasard, TF-IDF, auteur/thèmes), Hit@10 et nDCG@10 avec IC 95 %, effet du MMR |
 | `../tests/test_recos.py` | tests avec un faux modèle d'embeddings (sans réseau) |

@@ -1,96 +1,408 @@
-"""Évaluation hors-ligne du profil de goût, par validation « leave-one-out ».
+"""Évaluation hors ligne du moteur : le profil de goût replace-t-il un livre aimé parmi des livres « distracteurs » ?
 
-Pour chaque livre bien noté (≥ 4★) d'un lecteur :
-  1. on le retire de sa bibliothèque et on recalcule son profil avec les autres livres ;
-  2. on le mélange à N livres « distracteurs » (les livres des autres lecteurs + candidats tirés au hasard) ;
-  3. on regarde à quel rang le profil le replace.
+Protocole (pour chaque livre noté ≥ 4★ d'un lecteur) :
+  1. on le cache et on recalcule le profil avec le reste de la bibliothèque ;
+  2. on le mélange à N distracteurs tirés au hasard, R fois (R tirages : le résultat ne dépend pas d'un tirage chanceux) ;
+  3. on note à quel rang chaque méthode le replace (ex-aequo : rang moyen, pas de rang optimiste).
 
-Métriques : Hit Rate@10 (le livre caché est-il dans le top 10 ?), rang médian, MRR.
-Baseline : un classement aléatoire (Hit Rate@10 attendu = 10 / (N + 1)).
+Deux variantes de « cacher » :
+  - livre  : on retire le livre seul (ses autres tomes et les autres livres de l'auteur restent dans le profil) ;
+  - auteur : on retire TOUS les livres de son auteur — on mesure alors la découverte d'un auteur nouveau, sans fuite.
 
-Usage : python -m minibiblio_recos.evaluate   (lecture seule)
+Deux jeux de distracteurs :
+  - facile    : livres de genres variés (cuisine, sport, BD…), figés dans un cache versionné ;
+  - difficile : les candidats que le moteur trouve vraiment pour ce lecteur (mêmes requêtes Google Books qu'en
+                production) : il faut départager des livres du même thème, comme en vrai.
+Dans les deux cas, on exclut tout livre que le lecteur possède (ISBN, titre, auteur) : sinon ce ne sont pas des distracteurs.
+
+Méthodes comparées : le moteur, ses variantes (sans poids négatifs, profil non pondéré), TF-IDF sur les textes,
+une heuristique « même auteur / mêmes thèmes », et le hasard. Plus l'effet du MMR sur le Hit@10 et la diversité.
+
+Métriques : Hit Rate@10, nDCG@10, MRR, rang médian, avec intervalles de confiance à 95 % (Wilson pour le Hit Rate,
+bootstrap sur les livres cachés pour le reste). Attention : les livres cachés d'un même lecteur ne sont pas
+indépendants ; avec un seul lecteur, l'intervalle mesure la variabilité entre ses livres, pas entre lecteurs.
+
+Usage : python -m minibiblio_recos.evaluate [--readme ../README.md]   (lecture seule sur la base)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
+import os
 import random
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
 
 import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
 
-from .engine import Liked, book_weight, profile
-from .supabase import Supabase, parse_vector
+from .engine import Liked, book_weight, profile, rank, unit
+from .text import core_title, isbn13, last_name, normalize
 
 log = logging.getLogger("eval")
 
+N_DISTRACTORS = 99   # pool = 1 livre caché + 99 distracteurs
+DRAWS = 20           # tirages de distracteurs par livre caché
+MIN_RATING = 4
+K = 10
+EASY_QUERIES = ["roman", "essai politique", "histoire de france", "philosophie", "biographie", "économie", "thriller",
+                "science", "cuisine", "voyage", "roman policier", "bande dessinée", "développement personnel", "poésie",
+                "art", "sport", "jeunesse", "fantasy", "psychologie", "géopolitique"]
+EASY_POOL_VERSION = "v1"  # changer EASY_QUERIES impose de changer la version (et donc la clé de cache de la CI)
 
-def leave_one_out(books_by_user: dict[str, list[dict]], distractors: np.ndarray, n_distractors: int = 99, seed: int = 0):
-    rng = random.Random(seed)
-    ranks: list[int] = []
-    for books in books_by_user.values():
-        items = [b for b in books if b["embedding"] is not None]
-        for held in [b for b in items if (b["rating"] or 0) >= 4]:
-            rest = [
-                Liked(b["title"], book_weight(b["status"], b["rating"]), b["embedding"])
-                for b in items
-                if b is not held and book_weight(b["status"], b["rating"]) != 0
-            ]
-            prof = profile(rest)
-            if prof is None or len(distractors) < 20:
-                continue
-            n = min(n_distractors, len(distractors))
-            pool = distractors[rng.sample(range(len(distractors)), n)]
-            scores = np.concatenate([[held["embedding"] @ prof], pool @ prof])
-            ranks.append(int((scores > scores[0]).sum()) + 1)
-    if not ranks:
-        return None
-    r = np.array(ranks)
-    n = min(n_distractors, len(distractors))
+
+@dataclass
+class Item:
+    """Un livre, du lecteur ou distracteur, avec tout ce dont les méthodes ont besoin."""
+    title: str
+    author: str
+    vec: np.ndarray
+    text: str = ""
+    categories: list[str] = field(default_factory=list)
+    isbn: str | None = None
+    weight: float = 0.0  # poids dans le profil (livres du lecteur seulement)
+
+
+# ───────── Statistiques ─────────
+
+def mid_rank(scores: np.ndarray) -> float:
+    """Rang de scores[0] parmi tous ; les ex-aequo partagent le rang moyen (sinon le rang est optimiste)."""
+    s0 = scores[0]
+    return 1 + float((scores[1:] > s0).sum()) + float((scores[1:] == s0).sum()) / 2
+
+
+def wilson(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Intervalle de confiance de Wilson pour une proportion (fiable même pour n petit)."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    den = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / den
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def bootstrap(values: np.ndarray, b: int = 2000, seed: int = 0) -> tuple[float, float]:
+    """IC 95 % de la moyenne, par rééchantillonnage des livres cachés."""
+    if len(values) == 0:
+        return (0.0, 0.0)
+    rng = np.random.default_rng(seed)
+    means = rng.choice(values, size=(b, len(values)), replace=True).mean(axis=1)
+    return (float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5)))
+
+
+def summarize(ranks: np.ndarray) -> dict:
+    """ranks : (livres cachés × tirages). Métriques moyennées sur les tirages, puis sur les livres."""
+    hit = (ranks <= K).mean(axis=1)
+    ndcg = np.where(ranks <= K, 1 / np.log2(ranks + 1), 0.0).mean(axis=1)
+    rr = (1 / ranks).mean(axis=1)
+    med = np.median(ranks, axis=1)
+    n = len(hit)
     return {
-        "n": len(r),
-        "hit_rate@10": round(float((r <= 10).mean()), 3),
-        "median_rank": float(np.median(r)),
-        "mrr": round(float((1 / r).mean()), 3),
-        "random_hit_rate@10": round(10 / (n + 1), 3),
-        "random_median_rank": (n + 2) / 2,
-        "pool_size": n + 1,
+        "n": n,
+        "hit_rate@10": round(float(hit.mean()), 3),
+        "hit_rate@10_ic95": [round(x, 3) for x in wilson(float(hit.sum()), n)],
+        "ndcg@10": round(float(ndcg.mean()), 3),
+        "ndcg@10_ic95": [round(x, 3) for x in bootstrap(ndcg)],
+        "mrr": round(float(rr.mean()), 3),
+        "mrr_ic95": [round(x, 3) for x in bootstrap(rr)],
+        "median_rank": float(np.median(med)),
     }
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    sb = Supabase()
-    from .run import EMBEDDING_VERSION, Embedder  # import tardif : charge sentence-transformers
+# ───────── Méthodes de classement : (profil, candidats) → scores ─────────
 
-    books = sb.select("books", "id,user_id,title,status,rating,embedding,embedding_model")
-    by_user: dict[str, list[dict]] = {}
-    for b in books:
-        # Un vecteur d'une autre version (modèle, découpage) n'est pas comparable aux distracteurs : ignoré.
-        current = b["embedding"] and b["embedding_model"] == EMBEDDING_VERSION
-        b["embedding"] = np.asarray(parse_vector(b["embedding"]), dtype=np.float32) if current else None
-        by_user.setdefault(b["user_id"], []).append(b)
+Scorer = Callable[[list[Item], list[Item], random.Random], np.ndarray]
 
-    # Distracteurs : les candidats déjà vectorisés par le moteur (livres que les lecteurs n'ont pas)
-    rows = sb.select("recommendations", "title,author,summary,categories", order="user_id,rec_key")
-    # Distracteurs variés : des livres « au hasard » de genres très différents
-    from .candidates import GoogleBooks
-    gb = GoogleBooks()
-    for q in ["roman", "essai politique", "histoire de france", "philosophie", "biographie", "économie", "thriller",
-              "science", "cuisine", "voyage", "roman policier", "bande dessinée", "développement personnel", "poésie",
-              "art", "sport", "jeunesse", "fantasy", "psychologie", "géopolitique"]:
-        rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories} for c in gb.search(q, 40)]
-    seen = set()
-    rows = [r for r in rows if not (r["title"] in seen or seen.add(r["title"]))]
-    log.info("Distracteurs : %d livres", len(rows))
+
+def _embedding_scorer(weight: Callable[[float], float]) -> Scorer:
+    def score(prof_items: list[Item], cands: list[Item], rng: random.Random) -> np.ndarray:
+        liked = [Liked(i.title, weight(i.weight), i.vec) for i in prof_items if weight(i.weight) != 0]
+        p = profile(liked)
+        if p is None:
+            return np.zeros(len(cands))
+        return np.stack([c.vec for c in cands]) @ p
+    return score
+
+
+def tfidf_scorer(prof_items: list[Item], cands: list[Item], rng: random.Random) -> np.ndarray:
+    """Référence classique : TF-IDF des textes (titre, auteur, thèmes, résumé), même pondération que le moteur."""
+    docs = [normalize(i.text) for i in prof_items + cands]
+    try:
+        m = TfidfVectorizer(sublinear_tf=True, min_df=1).fit_transform(docs)
+    except ValueError:  # vocabulaire vide
+        return np.zeros(len(cands))
+    w = np.array([i.weight for i in prof_items])
+    p = np.asarray(m[: len(prof_items)].T @ w).ravel()
+    p = unit(p)
+    c = m[len(prof_items):]
+    return np.asarray(c @ p).ravel()
+
+
+def author_theme_scorer(prof_items: list[Item], cands: list[Item], rng: random.Random) -> np.ndarray:
+    """Heuristique « librairie » : même auteur qu'un livre aimé, ou thèmes en commun (Jaccard), pondéré par la note."""
+    liked = [(last_name(i.author), {normalize(c) for c in i.categories}, i.weight) for i in prof_items if i.weight > 0]
+    out = []
+    for c in cands:
+        a, cats = last_name(c.author), {normalize(x) for x in c.categories}
+        s = 0.0
+        for la, lc, w in liked:
+            s += w * ((1.0 if a and a == la else 0.0) + (len(cats & lc) / len(cats | lc) if cats and lc else 0.0))
+        out.append(s)
+    return np.array(out)
+
+
+def random_scorer(prof_items: list[Item], cands: list[Item], rng: random.Random) -> np.ndarray:
+    return np.array([rng.random() for _ in cands])
+
+
+SCORERS: dict[str, Scorer] = {
+    "moteur": _embedding_scorer(lambda w: w),
+    "sans_poids_negatifs": _embedding_scorer(lambda w: max(w, 0.0)),
+    "profil_non_pondere": _embedding_scorer(lambda w: 1.0 if w > 0 else 0.0),
+    "tfidf": tfidf_scorer,
+    "auteur_themes": author_theme_scorer,
+    "hasard": random_scorer,
+}
+
+
+# ───────── Protocole ─────────
+
+def owned_by(reader: list[Item]) -> Callable[[Item], bool]:
+    """Vrai si le distracteur est (une édition d')un livre du lecteur, ou d'un de ses auteurs."""
+    isbns = {isbn13(b.isbn) for b in reader if b.isbn} - {None}
+    titles = {core_title(b.title) for b in reader}
+    authors = {last_name(b.author) for b in reader} - {""}
+    return lambda d: (isbn13(d.isbn) in isbns) or core_title(d.title) in titles or last_name(d.author) in authors
+
+
+def held_out_cases(reader: list[Item], ratings: list[float | None], protocol: str):
+    """(livre caché, livres restant dans le profil) pour chaque livre noté ≥ 4★."""
+    for i, (held, r) in enumerate(zip(reader, ratings)):
+        if (r or 0) < MIN_RATING:
+            continue
+        if protocol == "livre":
+            rest = [b for j, b in enumerate(reader) if j != i]
+        else:  # auteur : on retire tous les livres de cet auteur
+            a = last_name(held.author)
+            rest = [b for b in reader if not a or last_name(b.author) != a]
+        if any(b.weight > 0 for b in rest):
+            yield held, rest
+
+
+def evaluate_reader(reader: list[Item], ratings: list[float | None], pool: list[Item], protocol: str,
+                    scorers: dict[str, Scorer] = SCORERS, draws: int = DRAWS, n_distractors: int = N_DISTRACTORS,
+                    seed: int = 0) -> dict[str, list[list[float]]]:
+    """Rangs (livre caché × tirage) de chaque méthode. Les mêmes tirages servent à toutes les méthodes."""
+    owned = owned_by(reader)
+    pool = [d for d in pool if not owned(d)]
+    out: dict[str, list[list[float]]] = {name: [] for name in scorers}
+    if len(pool) < 20:
+        log.warning("  pool trop petit (%d distracteurs) : ignoré", len(pool))
+        return out
+    n = min(n_distractors, len(pool))
+    for h, (held, rest) in enumerate(held_out_cases(reader, ratings, protocol)):
+        rng = random.Random(f"{seed}-{protocol}-{h}")
+        samples = [rng.sample(range(len(pool)), n) for _ in range(draws)]
+        for name, scorer in scorers.items():
+            ranks = []
+            for d, idx in enumerate(samples):
+                cands = [held] + [pool[i] for i in idx]
+                ranks.append(mid_rank(scorer(rest, cands, random.Random(f"{seed}-{h}-{d}"))))
+            out[name].append(ranks)
+    return out
+
+
+def mmr_effect(reader: list[Item], ratings: list[float | None], pool: list[Item], draws: int = DRAWS,
+               n_distractors: int = N_DISTRACTORS, seed: int = 0) -> dict:
+    """Le MMR (λ = 0,75) coûte-t-il en pertinence, et que gagne-t-il en diversité, face au tri pur (λ = 1) ?
+    Diversité du top 10 : 1 − similarité cosinus moyenne entre ses livres."""
+    owned = owned_by(reader)
+    pool = [d for d in pool if not owned(d)]
+    if len(pool) < 20:
+        return {}
+    n = min(n_distractors, len(pool))
+    res: dict[str, dict[str, list[float]]] = {"lambda=0.75": {"hit": [], "div": []}, "lambda=1": {"hit": [], "div": []}}
+    for h, (held, rest) in enumerate(held_out_cases(reader, ratings, "livre")):
+        liked = [Liked(b.title, b.weight, b.vec) for b in rest if b.weight != 0]
+        p = profile(liked)
+        rng = random.Random(f"{seed}-mmr-{h}")
+        for _ in range(draws):
+            cands = [held] + [pool[i] for i in rng.sample(range(len(pool)), n)]
+            vecs = np.stack([c.vec for c in cands])
+            for key, lam in (("lambda=0.75", 0.75), ("lambda=1", 1.0)):
+                top = [i for i, _, _ in rank(p, vecs, liked, k=K, lambda_=lam)]
+                sims = vecs[top] @ vecs[top].T
+                res[key]["hit"].append(float(0 in top))
+                res[key]["div"].append(float(1 - sims[np.triu_indices(len(top), 1)].mean()))
+    return {k: {"hit_rate@10": round(float(np.mean(v["hit"])), 3), "diversite_top10": round(float(np.mean(v["div"])), 3)}
+            for k, v in res.items() if v["hit"]}
+
+
+def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], pools: dict[str, Callable[[str], list[Item]]],
+                   draws: int = DRAWS) -> dict:
+    """readers : lecteur → (livres, notes). pools : nom → fonction (lecteur → distracteurs)."""
+    results: dict = {}
+    mmr: dict = {}
+    for pool_name, make_pool in pools.items():
+        for protocol in ("livre", "auteur"):
+            ranks: dict[str, list[list[float]]] = {name: [] for name in SCORERS}
+            for uid, (reader, ratings) in readers.items():
+                pool = make_pool(uid)
+                for name, r in evaluate_reader(reader, ratings, pool, protocol, draws=draws).items():
+                    ranks[name] += r
+                if protocol == "livre" and pool_name == "difficile":
+                    mmr[uid[:8]] = mmr_effect(reader, ratings, pool, draws=draws)
+            if ranks["moteur"]:
+                results.setdefault(pool_name, {})[protocol] = {name: summarize(np.array(r)) for name, r in ranks.items()}
+    return {"resultats": results, "mmr": mmr}
+
+
+# ───────── Rapport ─────────
+
+def _fmt(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
+
+
+LABELS = {"moteur": "**Moteur** (embeddings, poids ±)", "sans_poids_negatifs": "Moteur sans poids négatifs",
+          "profil_non_pondere": "Profil non pondéré", "tfidf": "TF-IDF sur les textes",
+          "auteur_themes": "Même auteur / mêmes thèmes", "hasard": "Hasard"}
+POOL_LABELS = {"facile": "distracteurs de genres variés", "difficile": "vrais candidats du moteur (même thème)"}
+PROTOCOL_LABELS = {"livre": "livre caché seul", "auteur": "tous les livres de l'auteur cachés"}
+
+
+def markdown(res: dict) -> str:
+    """Tableaux du README, générés à partir du JSON (pas de chiffres recopiés à la main)."""
+    lines = []
+    for pool_name, by_protocol in res["resultats"].items():
+        for protocol, by_scorer in by_protocol.items():
+            n = by_scorer["moteur"]["n"]
+            lines += [f"**{POOL_LABELS[pool_name].capitalize()}, {PROTOCOL_LABELS[protocol]}** (n = {n} livres cachés, "
+                      f"{res['parametres']['tirages']} tirages de {res['parametres']['distracteurs']} distracteurs)", "",
+                      "| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |", "|---|---|---|---|---|"]
+            for name, m in by_scorer.items():
+                lo, hi = m["hit_rate@10_ic95"]
+                lines.append(f"| {LABELS[name]} | {_fmt(m['hit_rate@10'])} [{_fmt(lo)} – {_fmt(hi)}] | {_fmt(m['ndcg@10'])} "
+                             f"| {_fmt(m['mrr'])} | {_fmt(m['median_rank']).replace(',00', '')} |")
+            lines.append("")
+    for uid, eff in res["mmr"].items():
+        if eff:
+            a, b = eff["lambda=0.75"], eff["lambda=1"]
+            lines.append(f"*MMR (vrais candidats) : Hit@10 {_fmt(a['hit_rate@10'])} avec MMR contre {_fmt(b['hit_rate@10'])} sans ; "
+                         f"diversité du top 10 {_fmt(a['diversite_top10'])} contre {_fmt(b['diversite_top10'])}.*")
+    p = res["parametres"]
+    lines += ["", f"*Mesuré le {p['date'][:10]} (commit `{p['commit'][:7]}`, {p['lecteurs']} lecteur(s), modèle `{p['embeddings']}`). "
+                  "Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent "
+                  "ma bibliothèque, pas les lecteurs en général. Régénéré par `python -m minibiblio_recos.evaluate --readme`.*"]
+    return "\n".join(lines)
+
+
+def update_readme(path: Path, md: str) -> None:
+    s = path.read_text(encoding="utf-8")
+    start, end = "<!-- EVAL:START -->", "<!-- EVAL:END -->"
+    a, b = s.index(start) + len(start), s.index(end)
+    path.write_text(s[:a] + "\n" + md + "\n" + s[b:], encoding="utf-8")
+
+
+# ───────── Données ─────────
+
+def _item(title, author, categories, summary, isbn, vec, weight=0.0) -> Item:
     from .text import book_chunks
-    emb = Embedder()
-    distractors = emb.embed([book_chunks(r["title"], r["author"], r["categories"], r["summary"]) for r in rows])
+    return Item(title=title or "", author=author or "", vec=vec, text=" ".join(book_chunks(title, author, categories, summary)),
+                categories=categories or [], isbn=isbn, weight=weight)
 
-    res = leave_one_out(by_user, distractors)
-    log.info("Résultats leave-one-out : %s", json.dumps(res, ensure_ascii=False))
-    with open("eval-results.json", "w", encoding="utf-8") as f:
-        json.dump(res, f, ensure_ascii=False, indent=2)
+
+def easy_pool(gb, emb, cache_dir: Path) -> list[Item]:
+    """Distracteurs « faciles », récupérés une fois puis figés dans un cache versionné (même pool chaque nuit)."""
+    path = cache_dir / f"distracteurs-faciles-{EASY_POOL_VERSION}.json"
+    if path.exists():
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        rows, counts = [], {}
+        for q in EASY_QUERIES:
+            found = gb.search(q, 40)
+            counts[q] = len(found)
+            rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories, "isbn": c.isbn} for c in found]
+        log.info("Distracteurs faciles par requête : %s", counts)
+        seen: set[str] = set()
+        rows = [r for r in rows if not ((k := f"{core_title(r['title'])}|{last_name(r['author'])}") in seen or seen.add(k))]
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return _embed_rows(rows, emb)
+
+
+def _embed_rows(rows: list[dict], emb) -> list[Item]:
+    from .text import book_chunks
+    vecs = emb.embed([book_chunks(r["title"], r["author"], r["categories"], r["summary"]) for r in rows])
+    return [_item(r["title"], r["author"], r["categories"], r["summary"], r.get("isbn"), v) for r, v in zip(rows, vecs)]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--readme", type=Path, help="met à jour la section <!-- EVAL --> de ce README")
+    ap.add_argument("--draws", type=int, default=DRAWS)
+    ap.add_argument("--cache", type=Path, default=Path("eval-cache"))
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    from .candidates import GoogleBooks
+    from .run import EMBEDDING_VERSION, Embedder, candidates_for  # import tardif : charge sentence-transformers
+    from .supabase import Supabase, parse_vector
+
+    sb, gb, emb = Supabase(), GoogleBooks(), Embedder()
+    books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,status,rating,embedding,embedding_model")
+    readers: dict[str, tuple[list[Item], list[float | None]]] = {}
+    raw: dict[str, list[dict]] = {}
+    for b in books:
+        b["categories"] = b["categories"] or []
+        # Un vecteur d'une autre version n'est pas comparable aux distracteurs : livre ignoré.
+        if not b["embedding"] or b["embedding_model"] != EMBEDDING_VERSION:
+            continue
+        vec = np.asarray(parse_vector(b["embedding"]), dtype=np.float32)
+        it = _item(b["title"], b["author"], b["categories"], b["summary"], b["isbn"], vec, book_weight(b["status"], b["rating"]))
+        items, ratings = readers.setdefault(b["user_id"], ([], []))
+        items.append(it)
+        ratings.append(b["rating"])
+        raw.setdefault(b["user_id"], []).append(b)
+
+    easy = easy_pool(gb, emb, args.cache)
+    log.info("Distracteurs faciles : %d livres", len(easy))
+
+    hard_cache: dict[str, list[Item]] = {}
+
+    def hard_pool(uid: str) -> list[Item]:
+        if uid in hard_cache:
+            return hard_cache[uid]
+        cands = candidates_for(raw[uid], gb)
+        rows = [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories, "isbn": c.isbn} for c in cands]
+        seen: set[str] = set()
+        rows = [r for r in rows if not ((k := f"{core_title(r['title'])}|{last_name(r['author'])}") in seen or seen.add(k))]
+        log.info("Distracteurs difficiles pour %s : %d livres", uid[:8], len(rows))
+        hard_cache[uid] = _embed_rows(rows, emb)
+        return hard_cache[uid]
+
+    res = run_evaluation(readers, {"facile": lambda uid: easy, "difficile": hard_pool}, draws=args.draws)
+    res["parametres"] = {
+        "date": datetime.now(timezone.utc).isoformat(),
+        "commit": os.environ.get("GITHUB_SHA", "local"),
+        "embeddings": EMBEDDING_VERSION,
+        "lecteurs": len(readers),
+        "distracteurs": N_DISTRACTORS,
+        "tirages": args.draws,
+        "pool_facile": len(easy),
+    }
+    Path("eval-results.json").write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    md = markdown(res)
+    print(md)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):  # résumé lisible dans l'onglet Actions
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("## Évaluation du moteur\n\n" + md + "\n")
+    if args.readme:
+        update_readme(args.readme, md)
 
 
 if __name__ == "__main__":

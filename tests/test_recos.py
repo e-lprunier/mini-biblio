@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recos"))
 from minibiblio_recos import run
 from minibiblio_recos.candidates import Candidate, keywords
 from minibiblio_recos.engine import Liked, book_weight, profile, rank, unit
-from minibiblio_recos.evaluate import leave_one_out
+from minibiblio_recos import evaluate as ev
 from minibiblio_recos.candidates import GoogleBooks
 from minibiblio_recos.supabase import Supabase
 from minibiblio_recos.text import CHUNK_CHARS, MAX_CHUNKS, book_chunks, core_title, isbn13, rec_key
@@ -121,18 +121,6 @@ def test_pipeline_end_to_end_with_fakes():
     scores = {r["title"]: r["score"] for r in sb.inserted}
     assert scores["Recettes de grand-mère"] < scores["Le mage du Kremlin"]  # la cuisine (notée 1★) est repoussée
     assert sb.inserted[0]["reason"].startswith("Proche de")
-
-
-def test_leave_one_out_beats_random():
-    emb = FakeEmbedder()
-    books = [
-        {"title": f"P{i}", "status": "lu", "rating": 5, "embedding": emb.encode(["politique"])[0] + np.float32(0.01 * i)}
-        for i in range(5)
-    ]
-    rng = np.random.default_rng(0)
-    distractors = np.stack([unit(rng.normal(size=3).astype(np.float32)) for _ in range(200)])
-    res = leave_one_out({"u": books}, distractors, n_distractors=99)
-    assert res["hit_rate@10"] > res["random_hit_rate@10"]
 
 
 # ───────── P6 : texte découpé pour être lu en entier par le modèle ─────────
@@ -299,3 +287,83 @@ def test_supabase_select_pages_in_a_stable_order():
     assert len(sb.select("books", "id")) == 1001
     assert all(r["params"]["order"] == "id" for r in sb.s.requests)
     assert [r["headers"]["Range"] for r in sb.s.requests] == ["0-999", "1000-1999"]
+
+
+# ───────── Évaluation (lot 3) : chiffres calculés à la main ─────────
+
+def test_mid_rank_shares_ties():
+    assert ev.mid_rank(np.array([0.5, 0.9, 0.1])) == 2
+    assert ev.mid_rank(np.array([0.5, 0.5, 0.5, 0.1])) == 2  # 2 ex-aequo : rang 1 + 2/2, pas 1 (optimiste)
+
+
+def test_wilson_matches_the_published_interval():
+    lo, hi = ev.wilson(4, 13)  # l'ancien README : 4 livres sur 13 dans le top 10
+    assert round(lo, 2) == 0.13 and round(hi, 2) == 0.58
+
+
+def _it(title, author, vec, weight=0.0, cats=(), text=""):
+    return ev.Item(title=title, author=author, vec=v(*vec), text=text or title, categories=list(cats), weight=weight)
+
+
+def _reader():
+    books = [
+        _it("Le Prince", "Machiavel", (1, 0, 0), 2.5, ["Politique"], "pouvoir prince conquête"),
+        _it("Discours sur Tite-Live", "Machiavel", (1, 0.1, 0), 2.5, ["Politique"], "république pouvoir rome"),
+        _it("Le Léviathan", "Hobbes", (0.9, 0.1, 0), 1.5, ["Politique"], "état pouvoir contrat"),
+        _it("Recettes", "Chef", (0, 0, 1), -1.5, ["Cuisine"], "cuisine recettes"),
+    ]
+    return books, [5, 5, 4, 1]
+
+
+def _pool(n=40):
+    # Distracteurs tous orthogonaux au thème politique : le moteur doit replacer chaque livre caché 1er.
+    return [_it(f"Sport {i}", f"Auteur{i}", (0, 1, (i % 3) * 0.1), cats=["Sport"], text=f"football match {i}") for i in range(n)]
+
+
+def test_engine_ranks_held_book_first_against_off_topic_pool():
+    books, ratings = _reader()
+    ranks = ev.evaluate_reader(books, ratings, _pool(), "livre", draws=3, n_distractors=20)
+    assert len(ranks["moteur"]) == 3  # 3 livres notés ≥ 4★
+    assert all(r == 1 for case in ranks["moteur"] for r in case)
+    m = ev.summarize(np.array(ranks["hasard"]))
+    assert 1 <= m["median_rank"] <= 21
+
+
+def test_distractors_by_the_readers_authors_are_excluded():
+    books, ratings = _reader()
+    pool = _pool() + [_it("L'Art de la guerre", "Machiavel", (1, 0, 0))]  # même auteur, même vecteur que Le Prince
+    ranks = ev.evaluate_reader(books, ratings, pool, "livre", draws=5, n_distractors=41)
+    assert all(r == 1 for case in ranks["moteur"] for r in case)  # sinon ex-aequo → rang 1,5
+
+
+def test_author_protocol_hides_all_books_of_the_author():
+    books, ratings = _reader()
+    cases = list(ev.held_out_cases(books, ratings, "auteur"))
+    held, rest = cases[0]
+    assert held.title == "Le Prince" and {b.title for b in rest} == {"Le Léviathan", "Recettes"}
+    held, rest = next(c for c in ev.held_out_cases(books, ratings, "livre"))
+    assert "Discours sur Tite-Live" in {b.title for b in rest}  # protocole « livre » : l'autre Machiavel reste
+
+
+def test_baselines_behave_as_expected():
+    books, _ = _reader()
+    cands = [_it("Nouveau Machiavel", "Machiavel", (0, 1, 0), cats=["Politique"], text="pouvoir prince"),
+             _it("Foot", "X", (0, 1, 0), cats=["Sport"], text="football match")]
+    at = ev.author_theme_scorer(books, cands, None)
+    tf = ev.tfidf_scorer(books, cands, None)
+    assert at[0] > at[1] and tf[0] > tf[1]
+
+
+def test_markdown_and_readme_update(tmp_path):
+    books, ratings = _reader()
+    res = ev.run_evaluation({"u1": (books, ratings)}, {"facile": lambda uid: _pool(), "difficile": lambda uid: _pool()}, draws=2)
+    res["parametres"] = {"date": "2026-12-27T00:00:00", "commit": "abcdef123", "embeddings": "m", "lecteurs": 1, "distracteurs": 99, "tirages": 2}
+    assert set(res["resultats"]) == {"facile", "difficile"} and set(res["resultats"]["facile"]) == {"livre", "auteur"}
+    assert res["mmr"]["u1"]["lambda=1"]["hit_rate@10"] == 1.0
+    md = ev.markdown(res)
+    assert "n = 3 livres cachés" in md and "IC 95 %" in md and "abcdef1" in md
+    readme = tmp_path / "README.md"
+    readme.write_text("avant\n<!-- EVAL:START -->\nvieux\n<!-- EVAL:END -->\naprès", encoding="utf-8")
+    ev.update_readme(readme, md)
+    out = readme.read_text(encoding="utf-8")
+    assert "vieux" not in out and out.startswith("avant") and out.endswith("après") and "Hit Rate@10" in out
