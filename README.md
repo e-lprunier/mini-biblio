@@ -103,66 +103,66 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 **Limite principale :** une seule bibliothèque, la mienne. Les livres cachés ne sont pas indépendants (mêmes goûts, mêmes auteurs) : ces chiffres décrivent le comportement du moteur sur ma bibliothèque, pas une performance générale.
 
 **En bref** (lecture des tableaux ci-dessous) :
-- Face à des livres de genres variés, le moteur replace un livre aimé bien plus haut que le hasard (rang médian 11 contre 50), mais avec 17 livres cachés l'écart n'est démontré qu'en nDCG@10, pas en Hit Rate@10.
-- Face aux **vrais candidats**, du même thème (la tâche réelle du moteur), il **n'est pas distinguable du hasard** sur ma bibliothèque, et l'heuristique « même auteur / mêmes thèmes » fait aussi bien. C'est le principal axe d'amélioration.
+- Face à des **distracteurs généraux**, le moteur **bat le hasard**, y compris quand tous les livres de l'auteur sont cachés : il découvre des livres proches par le contenu, pas seulement d'autres livres du même auteur. Livre seul : Hit Rate@10 de 0,47 (borne basse 0,26) contre 0,10 pour le hasard. Auteur caché : 0,36 (borne basse 0,18), et significativement mieux que l'heuristique « même auteur / mêmes thèmes » (test apparié).
+- Face aux **vrais candidats**, du même thème (la tâche réelle du moteur), l'avantage sur le hasard **n'est pas démontré** sur ma bibliothèque : 17 livres notés ne suffisent pas à départager des livres aussi proches. C'est le principal axe d'amélioration (et il faudra plus de lecteurs pour conclure).
 - Ni la pondération par la note ni les poids négatifs n'apportent de gain mesurable. Le MMR diversifie un peu le top 10 sans le dégrader.
 
 <!-- EVAL:START -->
-**Distracteurs de genres variés, livre caché seul** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 169)
+**Distracteurs généraux, livre caché seul** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 170)
 
 | Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
 |---|---|---|---|---|
-| **Moteur** (embeddings, poids ±) | 0,43 [0,23 – 0,66] | 0,21 | 0,17 | 11 |
-| Moteur sans poids négatifs | 0,42 [0,22 – 0,65] | 0,21 | 0,17 | 11 |
-| Profil non pondéré | 0,47 [0,26 – 0,69] | 0,22 | 0,17 | 11 |
-| TF-IDF sur les textes | 0,23 [0,10 – 0,47] | 0,10 | 0,08 | 50 |
-| Même auteur / mêmes thèmes | 0,16 [0,05 – 0,39] | 0,13 | 0,15 | 22,75 |
-| Hasard | 0,11 [0,03 – 0,34] | 0,05 | 0,05 | 50,50 |
+| **Moteur** (embeddings, poids ±) | 0,47 [0,26 – 0,69] | 0,22 | 0,17 | 11 |
+| Moteur sans poids négatifs | 0,47 [0,26 – 0,69] | 0,22 | 0,17 | 11 |
+| Profil non pondéré | 0,50 [0,28 – 0,71] | 0,23 | 0,17 | 10 |
+| TF-IDF sur les textes | 0,25 [0,10 – 0,48] | 0,10 | 0,08 | 49,50 |
+| Même auteur / mêmes thèmes | 0,16 [0,05 – 0,39] | 0,13 | 0,15 | 22,50 |
+| Hasard (valeur exacte) | 0,10 | 0,04 | 0,05 | 50,50 |
 
-*Lecture : le moteur fait mieux que le hasard en nDCG@10 (intervalles disjoints), mais pas de façon démontrée en Hit Rate@10 (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,47, avec : 0,43) ; les poids négatifs : écart de +0,01 en Hit Rate@10, dans le bruit.*
+*Lecture : **le moteur bat le hasard** (Hit Rate@10 : borne basse 0,26 > 0,10, valeur exacte du hasard) ; pas de différence démontrée avec le moteur sans poids négatifs (+0,00 [+0,00 ; +0,00]), le profil non pondéré (−0,01 [−0,04 ; +0,02]), TF-IDF (+0,12 [−0,02 ; +0,27]), « même auteur / mêmes thèmes » (+0,09 [−0,10 ; +0,27]) ; écarts de nDCG@10 du moteur, test apparié sur les mêmes livres cachés, IC 95 %.*
 
-**Distracteurs de genres variés, tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 169)
-
-| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
-|---|---|---|---|---|
-| **Moteur** (embeddings, poids ±) | 0,35 [0,17 – 0,59] | 0,19 | 0,17 | 15 |
-| Moteur sans poids négatifs | 0,35 [0,17 – 0,59] | 0,19 | 0,17 | 15 |
-| Profil non pondéré | 0,40 [0,20 – 0,63] | 0,20 | 0,17 | 14 |
-| TF-IDF sur les textes | 0,14 [0,04 – 0,37] | 0,06 | 0,06 | 55 |
-| Même auteur / mêmes thèmes | 0,00 [0,00 – 0,18] | 0,00 | 0,04 | 23 |
-| Hasard | 0,11 [0,03 – 0,34] | 0,05 | 0,05 | 50,50 |
-
-*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,40, avec : 0,35) ; les poids négatifs n'apportent rien de mesurable (sans : 0,35, avec : 0,35).*
-
-**Vrais candidats du moteur (même thème), livre caché seul** (n = 17 livres cachés ; 20 tirages de 46 distracteurs parmi 62)
+**Distracteurs généraux, tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 99 distracteurs parmi 170)
 
 | Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
 |---|---|---|---|---|
-| **Moteur** (embeddings, poids ±) | 0,30 [0,14 – 0,53] | 0,13 | 0,12 | 13 |
-| Moteur sans poids négatifs | 0,28 [0,12 – 0,52] | 0,13 | 0,12 | 13 |
-| Profil non pondéré | 0,32 [0,15 – 0,56] | 0,14 | 0,12 | 13 |
-| TF-IDF sur les textes | 0,19 [0,07 – 0,43] | 0,07 | 0,06 | 30 |
-| Même auteur / mêmes thèmes | 0,33 [0,16 – 0,57] | 0,18 | 0,18 | 12 |
-| Hasard | 0,24 [0,10 – 0,48] | 0,11 | 0,10 | 24 |
+| **Moteur** (embeddings, poids ±) | 0,36 [0,18 – 0,59] | 0,19 | 0,17 | 13 |
+| Moteur sans poids négatifs | 0,36 [0,18 – 0,59] | 0,19 | 0,17 | 13,50 |
+| Profil non pondéré | 0,42 [0,22 – 0,65] | 0,20 | 0,17 | 12 |
+| TF-IDF sur les textes | 0,15 [0,05 – 0,38] | 0,07 | 0,07 | 55 |
+| Même auteur / mêmes thèmes | 0,00 [0,00 – 0,18] | 0,00 | 0,04 | 22,25 |
+| Hasard (valeur exacte) | 0,10 | 0,04 | 0,05 | 50,50 |
 
-*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,32, avec : 0,30) ; les poids négatifs : écart de +0,02 en Hit Rate@10, dans le bruit ; Même auteur / mêmes thèmes fait au moins aussi bien que le moteur.*
+*Lecture : **le moteur bat le hasard** (Hit Rate@10 : borne basse 0,18 > 0,10, valeur exacte du hasard) ; meilleur que « même auteur / mêmes thèmes » (+0,19 [+0,07 ; +0,34]) ; pas de différence démontrée avec le moteur sans poids négatifs (+0,00 [+0,00 ; +0,00]), le profil non pondéré (−0,01 [−0,04 ; +0,01]), TF-IDF (+0,12 [−0,03 ; +0,28]) ; écarts de nDCG@10 du moteur, test apparié sur les mêmes livres cachés, IC 95 %.*
 
-**Vrais candidats du moteur (même thème), tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 46 distracteurs parmi 62)
+**Vrais candidats du moteur (même thème), livre caché seul** (n = 17 livres cachés ; 20 tirages de 48 distracteurs parmi 64)
 
 | Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
 |---|---|---|---|---|
-| **Moteur** (embeddings, poids ±) | 0,26 [0,11 – 0,50] | 0,12 | 0,12 | 16 |
-| Moteur sans poids négatifs | 0,26 [0,11 – 0,50] | 0,12 | 0,12 | 15 |
-| Profil non pondéré | 0,28 [0,12 – 0,52] | 0,12 | 0,12 | 15 |
-| TF-IDF sur les textes | 0,11 [0,03 – 0,33] | 0,04 | 0,06 | 40 |
-| Même auteur / mêmes thèmes | 0,18 [0,07 – 0,42] | 0,06 | 0,07 | 12 |
-| Hasard | 0,24 [0,10 – 0,48] | 0,11 | 0,10 | 24 |
+| **Moteur** (embeddings, poids ±) | 0,28 [0,12 – 0,52] | 0,12 | 0,12 | 13 |
+| Moteur sans poids négatifs | 0,28 [0,12 – 0,52] | 0,12 | 0,11 | 13 |
+| Profil non pondéré | 0,29 [0,13 – 0,53] | 0,12 | 0,11 | 13 |
+| TF-IDF sur les textes | 0,18 [0,07 – 0,42] | 0,07 | 0,06 | 33 |
+| Même auteur / mêmes thèmes | 0,29 [0,13 – 0,53] | 0,17 | 0,18 | 13 |
+| Hasard (valeur exacte) | 0,20 | 0,09 | 0,09 | 25 |
 
-*Lecture : **le moteur n'est pas distinguable du hasard** sur cet échantillon (intervalles qui se recouvrent) ; la pondération par la note n'apporte rien de mesurable (sans : 0,28, avec : 0,26) ; les poids négatifs n'apportent rien de mesurable (sans : 0,26, avec : 0,26).*
+*Lecture : **l'avantage sur le hasard n'est pas démontré** (Hit Rate@10 : borne basse 0,12 ≤ 0,20, valeur exacte du hasard) ; pas de différence démontrée avec le moteur sans poids négatifs (+0,00 [+0,00 ; +0,00]), le profil non pondéré (+0,00 [−0,02 ; +0,01]), TF-IDF (+0,06 [−0,05 ; +0,15]), « même auteur / mêmes thèmes » (−0,05 [−0,24 ; +0,10]) ; écarts de nDCG@10 du moteur, test apparié sur les mêmes livres cachés, IC 95 %.*
 
-*MMR (vrais candidats) : Hit@10 0,37 avec MMR contre 0,31 sans ; diversité du top 10 0,47 contre 0,44.*
+**Vrais candidats du moteur (même thème), tous les livres de l'auteur cachés** (n = 17 livres cachés ; 20 tirages de 48 distracteurs parmi 64)
 
-*Mesuré le 2026-12-27 (commit `1b0c58e`, 1 lecteur(s), modèle `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b/chunks350x4h120`). Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent ma bibliothèque, pas les lecteurs en général. Régénéré par `python -m minibiblio_recos.evaluate --readme`.*
+| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |
+|---|---|---|---|---|
+| **Moteur** (embeddings, poids ±) | 0,24 [0,10 – 0,48] | 0,12 | 0,12 | 16 |
+| Moteur sans poids négatifs | 0,24 [0,10 – 0,48] | 0,12 | 0,12 | 15 |
+| Profil non pondéré | 0,24 [0,10 – 0,48] | 0,11 | 0,12 | 15 |
+| TF-IDF sur les textes | 0,08 [0,02 – 0,30] | 0,03 | 0,05 | 43 |
+| Même auteur / mêmes thèmes | 0,12 [0,03 – 0,34] | 0,03 | 0,07 | 12,75 |
+| Hasard (valeur exacte) | 0,20 | 0,09 | 0,09 | 25 |
+
+*Lecture : **l'avantage sur le hasard n'est pas démontré** (Hit Rate@10 : borne basse 0,10 ≤ 0,20, valeur exacte du hasard) ; pas de différence démontrée avec le moteur sans poids négatifs (+0,00 [+0,00 ; +0,00]), le profil non pondéré (+0,00 [−0,01 ; +0,01]), TF-IDF (+0,08 [−0,04 ; +0,21]), « même auteur / mêmes thèmes » (+0,08 [−0,01 ; +0,19]) ; écarts de nDCG@10 du moteur, test apparié sur les mêmes livres cachés, IC 95 %.*
+
+*MMR (vrais candidats) : Hit@10 0,38 avec MMR contre 0,29 sans ; diversité du top 10 0,47 contre 0,44.*
+
+*Mesuré le 2026-12-27 (commit `34abd50`, 1 lecteur(s), modèle `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b/chunks350x4h120`). Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent ma bibliothèque, pas les lecteurs en général. Régénéré par `python -m minibiblio_recos.evaluate --readme`.*
 <!-- EVAL:END -->
 
 ### Pistes d'amélioration

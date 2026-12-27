@@ -388,7 +388,7 @@ def _disjoint(a: list[float], b: list[float]) -> bool:
 
 
 def _signed(x: float) -> str:
-    return ("+" if x >= 0 else "−") + _fmt(abs(x))
+    return ("−" if round(x, 2) < 0 else "+") + _fmt(abs(x))  # pas de « −0,00 »
 
 
 def verdict(by_scorer: dict, exact: dict | None = None, paired: dict | None = None) -> str:
