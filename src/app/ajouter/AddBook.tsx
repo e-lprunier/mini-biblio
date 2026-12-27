@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
+import { Camera, Check, ImageUp, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { flyToShelf } from "@/lib/fly";
 import { lookupIsbn, searchBooks } from "@/lib/lookup";
+import { apiFetch } from "@/lib/apiFetch";
 import { cleanIsbn, findMatch } from "@/lib/normalize";
 import { statusLabel, type BookCandidate, type Status } from "@/lib/types";
 import { Scanner } from "@/components/Scanner";
@@ -22,6 +23,7 @@ export function AddBook() {
   const [candidate, setCandidate] = useState<BookCandidate | null>(null);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [seed, setSeed] = useState(params.get("q")?.slice(0, 200) ?? "");
 
   async function onIsbn(isbn: string) {
     setLoading(true);
@@ -51,18 +53,13 @@ export function AddBook() {
         ] as const).map(([id, label, Icon]) => (
           <button
             key={id}
-            onClick={() => id !== "photo" && setMode(id)}
-            disabled={id === "photo"}
-            className={`relative flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
+            onClick={() => setMode(id)}
+            aria-pressed={mode === id}
+            className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
               mode === id ? "bg-brass/15 text-brass-light ring-1 ring-brass/50" : "text-parchment-dim"
-            } disabled:cursor-not-allowed disabled:opacity-45`}
+            }`}
           >
             <Icon size={17} /> {label}
-            {id === "photo" && (
-              <span className="absolute -top-2 right-1 rounded-full bg-brass px-1.5 text-[0.6rem] font-semibold uppercase tracking-wide text-ink">
-                bientôt
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -86,7 +83,16 @@ export function AddBook() {
         </div>
       )}
 
-      {mode === "search" && <SearchPanel onPick={setCandidate} initial={params.get("q")?.slice(0, 200) ?? ""} />}
+      {mode === "search" && <SearchPanel key={seed} onPick={setCandidate} initial={seed} />}
+      {mode === "photo" && (
+        <PhotoPanel
+          onPick={setCandidate}
+          onSearch={(q) => {
+            setSeed(q);
+            setMode("search");
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -140,22 +146,7 @@ function SearchPanel({ onPick, initial = "" }: { onPick: (c: BookCandidate) => v
         {loading && <Loader2 size={18} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-brass" />}
       </label>
 
-      <ul className="space-y-2">
-        {(q.trim().length < 3 ? [] : results).map((r, i) => (
-          <li key={`${r.isbn}-${i}`}>
-            <button onClick={() => onPick(r)} className="panel flex w-full gap-3 p-2.5 text-left hover:border-brass/50">
-              <BookCover book={r} className="w-12 shrink-0" />
-              <span className="min-w-0 py-0.5">
-                <span className="block leading-tight text-parchment line-clamp-2">{r.title}</span>
-                <span className="block text-sm italic text-parchment-mute line-clamp-1">
-                  {r.author}
-                  {r.publishedYear ? ` · ${r.publishedYear}` : ""}
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <ResultList books={q.trim().length < 3 ? [] : results} onPick={onPick} />
 
       {q.trim().length >= 3 && !loading && results.length === 0 && (
         <EmptyState art="search" title={failed ? "La recherche n'a pas abouti" : "Aucun livre ne répond à ce nom"} className="py-4">
@@ -170,6 +161,171 @@ function SearchPanel({ onPick, initial = "" }: { onPick: (c: BookCandidate) => v
       <button onClick={() => setManual(true)} className="flex w-full items-center justify-center gap-2 py-3 text-brass hover:text-brass-light">
         <PenLine size={16} /> Introuvable ? L&apos;ajouter à la main
       </button>
+    </div>
+  );
+}
+
+function ResultList({ books, onPick }: { books: BookCandidate[]; onPick: (c: BookCandidate) => void }) {
+  return (
+    <ul className="space-y-2">
+      {books.map((r, i) => (
+        <li key={`${r.isbn}-${i}`}>
+          <button onClick={() => onPick(r)} className="panel flex w-full gap-3 p-2.5 text-left hover:border-brass/50">
+            <BookCover book={r} className="w-12 shrink-0" />
+            <span className="min-w-0 py-0.5">
+              <span className="block leading-tight text-parchment line-clamp-2">{r.title}</span>
+              <span className="block text-sm italic text-parchment-mute line-clamp-1">
+                {r.author}
+                {r.publishedYear ? ` · ${r.publishedYear}` : ""}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Réduit la photo (1280 px au plus) et la renvoie en JPEG base64, sans l'en-tête data:. */
+async function shrink(file: File): Promise<{ base64: string; url: string }> {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * k);
+  canvas.height = Math.round(bmp.height * k);
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  const url = canvas.toDataURL("image/jpeg", 0.82);
+  return { base64: url.slice(url.indexOf(",") + 1), url };
+}
+
+type PhotoState =
+  | { step: "idle" }
+  | { step: "reading"; url: string }
+  | { step: "done"; url: string; read: { title: string; author: string; isbn: string | null } | null; books: BookCandidate[] }
+  | { step: "error"; url: string | null; message: string };
+
+function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; onSearch: (q: string) => void }) {
+  const [state, setState] = useState<PhotoState>({ step: "idle" });
+  const camera = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLInputElement>(null);
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    let img: { base64: string; url: string };
+    try {
+      img = await shrink(file);
+    } catch {
+      return setState({ step: "error", url: null, message: "Ce fichier n'est pas une image lisible." });
+    }
+    setState({ step: "reading", url: img.url });
+    try {
+      const r = await apiFetch("/api/couverture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: img.base64 }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok)
+        return setState({ step: "error", url: img.url, message: data.error ?? "La lecture de la photo a échoué. Réessaie dans un instant." });
+      setState({ step: "done", url: img.url, read: data.read ?? null, books: data.books ?? [] });
+    } catch {
+      setState({ step: "error", url: img.url, message: "Pas de connexion : la photo n'a pas pu être envoyée." });
+    }
+  }
+
+  const pickers = (
+    <>
+      <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+      <input ref={gallery} type="file" accept="image/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+    </>
+  );
+  const again = (label: string) => (
+    <div className="grid grid-cols-2 gap-2">
+      <button onClick={() => camera.current?.click()} className="btn-brass flex items-center justify-center gap-2 py-2.5">
+        <Camera size={17} /> {label}
+      </button>
+      <button onClick={() => gallery.current?.click()} className="btn-ghost flex items-center justify-center gap-2 py-2.5">
+        <ImageUp size={17} /> Depuis la galerie
+      </button>
+    </div>
+  );
+
+  if (state.step === "idle")
+    return (
+      <div className="space-y-4">
+        {pickers}
+        <div className="panel space-y-2 p-5 text-center">
+          <Camera size={30} className="mx-auto text-brass" aria-hidden />
+          <p className="text-parchment">Photographie la couverture, le dos ou la page de titre.</p>
+          <p className="text-sm text-parchment-mute">Pratique pour les livres sans code-barres : anciennes éditions, livres d&apos;occasion.</p>
+        </div>
+        {again("Prendre une photo")}
+        <p className="text-center text-xs italic text-parchment-mute">
+          La photo est envoyée à Claude (Anthropic) pour être lue, puis oubliée : mini-biblio ne la conserve pas.
+        </p>
+      </div>
+    );
+
+  const thumb = state.url && (
+    // eslint-disable-next-line @next/next/no-img-element -- aperçu local (data:), rien à optimiser
+    <img src={state.url} alt="Ta photo" className="h-28 w-auto shrink-0 rounded object-cover ring-1 ring-brass/30" />
+  );
+
+  if (state.step === "reading")
+    return (
+      <div className="flex items-center gap-4 panel p-4" aria-live="polite">
+        {thumb}
+        <p className="flex items-center gap-2 text-parchment-dim">
+          <Loader2 className="animate-spin text-brass" size={18} /> Le libraire déchiffre la couverture…
+        </p>
+      </div>
+    );
+
+  if (state.step === "error")
+    return (
+      <div className="space-y-4">
+        {pickers}
+        <div className="flex items-center gap-4 panel p-4" role="alert">
+          {thumb}
+          <p className="text-parchment-dim">{state.message}</p>
+        </div>
+        {again("Reprendre une photo")}
+      </div>
+    );
+
+  const { read, books } = state;
+  const query = read ? `${read.title} ${read.author}`.trim() : "";
+  return (
+    <div className="space-y-4">
+      {pickers}
+      <div className="flex items-center gap-4 panel p-4" aria-live="polite">
+        {thumb}
+        {read ? (
+          <p className="text-parchment-dim">
+            <span className="smallcaps block text-xs text-brass">J&apos;ai lu</span>
+            <span className="text-parchment">« {read.title || "titre illisible"} »</span>
+            {read.author && <span className="block italic">{read.author}</span>}
+          </p>
+        ) : (
+          <p className="text-parchment-dim">Je ne reconnais pas de livre sur cette photo. Cadre la couverture de plus près, bien éclairée.</p>
+        )}
+      </div>
+
+      {books.length > 0 && (
+        <>
+          <p className="text-sm text-parchment-mute">Choisis l&apos;édition qui correspond :</p>
+          <ResultList books={books} onPick={onPick} />
+        </>
+      )}
+      {read && books.length === 0 && <p className="text-parchment-dim">Aucun catalogue ne connaît ce livre sous ce nom.</p>}
+
+      {query && (
+        <button onClick={() => onSearch(query)} className="flex w-full items-center justify-center gap-2 py-2 text-brass hover:text-brass-light">
+          <Search size={16} /> Pas le bon ? Chercher « {query.length > 40 ? `${query.slice(0, 40)}…` : query} »
+        </button>
+      )}
+      {again("Une autre photo")}
     </div>
   );
 }

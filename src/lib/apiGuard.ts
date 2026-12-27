@@ -43,10 +43,12 @@ export interface GuardOptions {
   /** Nombre de requêtes autorisées par fenêtre. */
   limit: number;
   windowMs: number;
+  /** Message affiché quand la limite est atteinte (par défaut : « Trop de requêtes… »). */
+  message?: string;
 }
 
 /** Renvoie une réponse d'erreur (401 / 429) si la requête doit être refusée, sinon `null`. */
-export async function guard(req: NextRequest, { name, limit, windowMs }: GuardOptions): Promise<NextResponse | null> {
+export async function guard(req: NextRequest, { name, limit, windowMs, message }: GuardOptions): Promise<NextResponse | null> {
   let who: string;
   if (isCloud) {
     const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
@@ -63,7 +65,7 @@ export async function guard(req: NextRequest, { name, limit, windowMs }: GuardOp
   const retryAfter = hit(`${name}:${who}`, limit, windowMs);
   if (retryAfter !== null) {
     return NextResponse.json(
-      { error: "Trop de requêtes, réessaie dans un instant" },
+      { error: message ?? "Trop de requêtes, réessaie dans un instant" },
       { status: 429, headers: { "Retry-After": String(retryAfter) } },
     );
   }

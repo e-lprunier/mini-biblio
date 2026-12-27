@@ -16,6 +16,7 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 - **Ajout express**
   - 📷 scan du code-barres ISBN avec la caméra ;
   - 🔎 recherche avec suggestions (titre, auteur ou ISBN) ;
+  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clé `ANTHROPIC_API_KEY`) ;
   - ✍️ saisie manuelle en dernier recours.
 
   Titre, auteur, couverture, résumé, catégories et nombre de pages sont récupérés automatiquement (Google Books, Open Library en secours).
@@ -58,6 +59,7 @@ npm run dev        # http://localhost:3000 (mode local)
 3. Supabase → *Authentication → URL Configuration* : Site URL = l'URL de l'app, Redirect URL = `https://<app>/**`.
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
+6. (Optionnel) Variable `ANTHROPIC_API_KEY` pour l'ajout par photo. Chaque photo coûte environ 1 à 2 centimes ; l'app limite chaque utilisateur à 6 photos par minute et 30 par jour (par instance Vercel). Fixe aussi une limite de dépense dans la console Anthropic.
 
 ## 🧠 Moteur de recommandation « lectures proches »
 
@@ -175,4 +177,5 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 
 - [x] **V1** : ajout (scan, recherche), statuts, « déjà possédé », liens d'achat, import, design, PWA
 - [x] **V2** : comptes, profils public/privé, recommandations par auteurs et thèmes, puis par similarité des résumés (embeddings) — voir [`recos/`](recos/)
-- [ ] **Ouverture au public** : ajout par photo de couverture et recommandations via LLM, avec quotas par utilisateur
+- [x] Ajout par photo de couverture (Claude), avec quotas par utilisateur
+- [ ] Recommandations via LLM
