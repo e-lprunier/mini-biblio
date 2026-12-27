@@ -84,4 +84,11 @@ alter table public.books           add constraint books_cover_url_https         
 alter table public.recommendations add constraint recommendations_cover_url_https check (cover_url  is null or cover_url  ~ '^https://[^\s"''<>]+$');
 alter table public.profiles        add constraint profiles_avatar_url_https       check (avatar_url is null or avatar_url ~ '^https://[^\s"''<>]+$');
 
+/* ───────── 4. Recommandations du linter de sécurité Supabase ─────────
+   - handle_new_user ne sert qu'au trigger d'inscription : elle n'a pas à être appelable via l'API (/rest/v1/rpc).
+   - touch_updated_at : search_path figé (elle n'utilise que now(), du schéma système). */
+
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+alter function public.touch_updated_at() set search_path = '';
+
 commit;
