@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/apiFetch";
 import type { Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { spineColor } from "@/components/Shelf";
+import { EmptyState } from "@/components/EmptyState";
 import { buyLinks } from "@/lib/links";
 import { Immersive } from "@/lib/useImmersive";
 
@@ -228,9 +229,8 @@ export default function RecommendationsPage() {
               />
             ))}
             <section className="flex h-full snap-start flex-col items-center justify-center gap-4 px-8 text-center">
-              <p className="gilt text-3xl">Tu as fait le tour</p>
-              <p className="fleuron w-40 text-lg">❦</p>
-              <p className="text-parchment-dim">
+              <EmptyState art="lamp" title="Tu as fait le tour des rayons" />
+              <p className="max-w-sm text-parchment-dim">
                 {seeds && !seeds.hasLikes
                   ? "Note tes lectures (★) pour des suggestions plus justes."
                   : "Ajoute et note d'autres lectures pour en découvrir de nouvelles."}
@@ -303,7 +303,7 @@ function FeedCard({
       {/* Actions, à droite comme sur TikTok */}
       <div className="absolute bottom-[calc(env(safe-area-inset-bottom)+10.5rem)] right-3 z-20 sm:bottom-24 flex flex-col items-center gap-4">
         <Action label={added ? "Ajouté" : "Wishlist"} onClick={onAdd} active={added}>
-          <Heart size={26} className={added ? "fill-leather-light text-leather-light" : ""} />
+          <Heart size={26} className={added ? "fill-brass-light text-brass-light" : ""} />
         </Action>
         <Action label="Pas pour moi" onClick={onDismiss}>
           <X size={26} />

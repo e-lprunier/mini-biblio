@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { EmptyState } from "@/components/EmptyState";
 import { useLibrary } from "@/lib/library";
 import { Books, ViewToggle, useView } from "@/components/Books";
 import { buyLinks } from "@/lib/links";
@@ -27,13 +28,13 @@ export default function WishlistPage() {
       </div>
 
       {wished.length === 0 ? (
-        <div className="panel p-6 text-center">
-          <p className="text-parchment-dim">Ta wishlist est vide.</p>
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <EmptyState art="shelf" title="Rien encore sur cette étagère" className="panel px-6 py-8">
+          <p className="max-w-sm text-parchment-dim">Garde ici les livres qui te font envie, pour les retrouver en librairie.</p>
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
             <Link href="/ajouter?mode=search" className="btn-brass px-4 py-2">Ajouter un livre</Link>
             <Link href="/recommandations" className="btn-ghost px-4 py-2">Voir mes recommandations</Link>
           </div>
-        </div>
+        </EmptyState>
       ) : (
         <>
           <Books books={wished} view={view} variant="wishlist" />
