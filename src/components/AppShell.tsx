@@ -31,8 +31,41 @@ function useOnline() {
   );
 }
 
+const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "dev";
+/** En deçà, un simple aller-retour vers une autre app : on ne recharge pas (un formulaire peut être en cours). */
+const RELOAD_AFTER_HIDDEN_MS = 30_000;
+
+/** L'app installée sur l'écran d'accueil (iPhone surtout) est souvent reprise telle quelle, sans recharger la page :
+    elle resterait sur l'ancienne version après un déploiement. En revenant au premier plan après une absence,
+    on demande au site sa version ; si elle a changé, on recharge pour prendre la nouvelle. */
+function useReloadOnNewVersion() {
+  useEffect(() => {
+    if (APP_VERSION === "dev") return;
+    let hiddenAt = 0;
+    const onVisibility = async () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (!hiddenAt || Date.now() - hiddenAt < RELOAD_AFTER_HIDDEN_MS) return;
+      hiddenAt = 0;
+      try {
+        const res = await fetch("/api/version", { cache: "no-store" });
+        if (!res.ok) return;
+        const { version } = (await res.json()) as { version?: string };
+        if (version && version !== "dev" && version !== APP_VERSION) window.location.reload();
+      } catch {
+        // Hors ligne : on garde la version en mémoire, la vérification se refera au prochain retour.
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
+  useReloadOnNewVersion();
   const { mode, session, error, dismissError, books, toast, dismissToast } = useLibrary();
   const online = useOnline();
   const signedOut = mode === "cloud" && !session;
