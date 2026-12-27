@@ -57,8 +57,10 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 40
   const { authors, themes } = topSeeds(books);
   const g = hasGoogleKey();
 
+  // Les libellés viennent du navigateur : sans guillemets, ils ne peuvent pas sortir de la clause de recherche.
+  const quoted = (s: string) => `"${s.replace(/"/g, " ").trim()}"`;
   const authorQueries = authors.map(async (a) => {
-    const res = g ? await google(`inauthor:"${a.label}"`, 20, "fr") : await search(a.label, 15);
+    const res = g ? await google(`inauthor:${quoted(a.label)}`, 20, "fr") : await search(a.label, 15);
     // Tous les mots du nom doivent y être : « Jack Beaumont » ≠ « Jacques Beaumont »
     const nameWords = normalize(a.label).split(" ").filter((w) => w.length > 1);
     return res
@@ -69,7 +71,7 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 40
       .map((c, i) => ({ c, score: a.weight * (1 - i * 0.03), reason: `Du même auteur que « ${a.from} »`, source: "auteur" as const }));
   });
   const themeQueries = themes.map(async (t) => {
-    const res = g ? await google(`subject:"${t.label}"`, 20, "fr") : await search(t.label, 12);
+    const res = g ? await google(`subject:${quoted(t.label)}`, 20, "fr") : await search(t.label, 12);
     return res.map((c, i) => ({ c, score: t.weight * 0.7 * (1 - i * 0.03), reason: `Thème « ${t.label} », comme « ${t.from} »`, source: "theme" as const }));
   });
 

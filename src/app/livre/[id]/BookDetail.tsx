@@ -120,7 +120,7 @@ export function BookDetail() {
           <div className="flex items-center gap-3">
             <span className="text-parchment-dim">Retirer définitivement ce livre ?</span>
             <button
-              onClick={async () => { await remove(book.id); router.push("/"); }}
+              onClick={async () => { if (await remove(book.id)) router.push("/"); }}
               className="rounded-full bg-leather px-4 py-1.5 text-parchment"
             >
               Oui, retirer
@@ -157,10 +157,15 @@ function Enrich({ book, onPatch }: { book: Book; onPatch: (p: Partial<Book>) => 
 
   async function run() {
     setState("loading");
-    let found = book.isbn ? await lookupIsbn(book.isbn) : null;
-    if (!found) {
-      const results = await searchBooks(`${book.title} ${book.author}`, 6);
-      found = results.find((r) => findMatch(r, [book])) ?? null;
+    let found;
+    try {
+      found = book.isbn ? await lookupIsbn(book.isbn) : null;
+      if (!found) {
+        const results = await searchBooks(`${book.title} ${book.author}`, 6);
+        found = results.find((r) => findMatch(r, [book])) ?? null;
+      }
+    } catch {
+      return setState("idle"); // refus de l'API : le message s'affiche en haut, on pourra réessayer
     }
     if (!found) return setState("none");
     const patch: Partial<Book> = {};

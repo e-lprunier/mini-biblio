@@ -40,3 +40,15 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# python (moteur de recommandations)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+recos/eval-results.json
+
+# secrets (par précaution)
+*.key
+service-account*.json

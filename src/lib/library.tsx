@@ -7,6 +7,7 @@ import type { Book, NewBook, Profile, Status } from "./types";
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 import { lookupIsbn } from "./lookup";
+import { API_REFUSED } from "./apiFetch";
 
 interface LibraryCtx {
   ready: boolean;
@@ -16,10 +17,12 @@ interface LibraryCtx {
   saveProfile(p: Partial<Profile>): Promise<string | null>;
   books: Book[];
   error: string | null;
+  dismissError(): void;
   add(b: NewBook): Promise<Book>;
   update(id: string, patch: Partial<Book>): Promise<void>;
   setStatus(book: Book, status: Status): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
+  remove(id: string): Promise<boolean>;
   reload(): Promise<void>;
 }
 
@@ -66,10 +69,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isCloud) return;
     const sb = supabase();
-    sb.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setAuthChecked(true);
-    });
+    sb.auth
+      .getSession()
+      .then(({ data }) => setSession(data.session))
+      .catch(() => setSession(null)) // stockage ou réseau indisponible : on continue comme déconnecté
+      .finally(() => setAuthChecked(true)); // sinon l'app resterait bloquée sur l'écran de chargement
     const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -144,8 +148,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       for (const b of todo) {
         if (cancelled) return;
+        let found;
+        try {
+          found = await lookupIsbn(b.isbn!);
+        } catch {
+          break; // refus de l'API (limite atteinte…) : ce livre et les suivants seront retentés plus tard
+        }
         tried.push(b.id);
-        const found = await lookupIsbn(b.isbn!);
         if (!found) continue;
         const patch: Partial<Book> = {};
         if (!b.summary && found.summary) patch.summary = found.summary;
@@ -188,8 +197,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         const saved = await repo.update(id, patch);
         setBooks((xs) => xs.map((b) => (b.id === id ? saved : b)));
       } catch (e) {
+        // On recharge d'abord (annule la mise à jour optimiste) : `reload` efface l'erreur quand il réussit.
+        await reload();
         setError(e instanceof Error ? e.message : "Erreur d'enregistrement");
-        reload();
       }
     },
     [repo, reload],
@@ -202,11 +212,27 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const remove = useCallback(
     async (id: string) => {
-      setBooks((xs) => xs.filter((b) => b.id !== id));
-      await repo.remove(id);
+      setBooks((xs) => xs.filter((b) => b.id !== id)); // optimiste
+      try {
+        await repo.remove(id);
+        return true;
+      } catch (e) {
+        await reload(); // le livre existe toujours : on le remet
+        setError(e instanceof Error ? e.message : "Suppression impossible");
+        return false;
+      }
     },
-    [repo],
+    [repo, reload],
   );
+
+  const dismissError = useCallback(() => setError(null), []);
+
+  // Refus de notre API (session expirée, limite atteinte) : on l'explique au lieu de laisser croire « rien trouvé ».
+  useEffect(() => {
+    const onRefused = (e: Event) => setError((e as CustomEvent<string>).detail);
+    window.addEventListener(API_REFUSED, onRefused);
+    return () => window.removeEventListener(API_REFUSED, onRefused);
+  }, []);
 
   const signedOut = isCloud && !session;
   const value: LibraryCtx = {
@@ -217,6 +243,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     saveProfile,
     books: signedOut ? [] : books,
     error,
+    dismissError,
     add,
     update,
     setStatus,

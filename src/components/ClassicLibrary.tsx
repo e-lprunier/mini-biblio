@@ -12,7 +12,7 @@ import { BookCover } from "@/components/BookCover";
 type Tab = Status | "tout";
 
 export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
-  const { books, ready, error } = useLibrary();
+  const { books, ready } = useLibrary();
   const [tab, setTab] = useState<Tab>("tout");
   const [view, setView] = useView();
   const [q, setQ] = useState("");
@@ -40,8 +40,6 @@ export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
 
   return (
     <div className="rise space-y-6">
-      {error && <p className="panel border-leather p-3 text-sm text-leather-light">{error}</p>}
-
       {reading.length > 0 && tab === "tout" && !q && (
         <section>
           <h2 className="smallcaps mb-3 text-brass">Sur la table de lecture</h2>

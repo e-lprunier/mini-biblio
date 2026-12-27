@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronsUp, Heart, Loader2, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/apiFetch";
 import type { Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { spineColor } from "@/components/Shelf";
@@ -58,19 +59,23 @@ export default function RecommendationsPage() {
       }
       setLoading(true);
       const dismissed = await loadDismissed();
-      const r = await fetch("/api/recommandations", {
+      const res = await apiFetch("/api/recommandations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           books: books.map(({ title, author, isbn, categories, status, rating }) => ({ title, author, isbn, categories, status, rating })),
           dismissed,
         }),
-      })
-        .then((x) => x.json())
-        .catch(() => ({ recs: [], seeds: null }));
+      }).catch(() => null);
+      const r = res?.ok ? ((await res.json().catch(() => null)) as { recs?: Recommendation[]; seeds?: Seeds } | null) : null;
+      setLoading(false);
+      if (!r) {
+        // Échec ou refus (le message s'affiche en haut) : on garde ce qui est affiché et on ne met rien en cache.
+        setRecs((prev) => prev ?? []);
+        return;
+      }
       setRecs(r.recs ?? []);
       setSeeds(r.seeds ?? null);
-      setLoading(false);
       try {
         sessionStorage.setItem(CACHE, JSON.stringify({ fingerprint, recs: r.recs, seeds: r.seeds }));
       } catch {

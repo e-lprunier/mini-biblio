@@ -9,26 +9,26 @@ import json
 import os
 from typing import Any
 
-import requests
+from .http import session_with_retry
 
 
 class Supabase:
     def __init__(self, url: str | None = None, key: str | None = None):
         self.url = (url or os.environ["SUPABASE_URL"]).rstrip("/") + "/rest/v1"
         key = key or os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-        self.s = requests.Session()
+        self.s = session_with_retry()
         self.s.headers.update({"apikey": key, "Content-Type": "application/json"})
         # Ancien format (JWT « service_role ») : aussi en Authorization. Nouveau format « sb_secret_… » : apikey seul.
         if not key.startswith("sb_"):
             self.s.headers["Authorization"] = f"Bearer {key}"
 
-    def select(self, table: str, columns: str, **filters: str) -> list[dict[str, Any]]:
+    def select(self, table: str, columns: str, order: str = "id", **filters: str) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         start = 0
         while True:
             r = self.s.get(
                 f"{self.url}/{table}",
-                params={"select": columns, **filters},
+                params={"select": columns, "order": order, **filters},  # ordre stable : pas de ligne sautée entre deux pages
                 headers={"Range": f"{start}-{start + 999}"},
                 timeout=60,
             )

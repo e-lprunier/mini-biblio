@@ -4,8 +4,7 @@ Voir la section **🧠 Moteur de recommandation** du [README principal](../READM
 
 ```bash
 cd recos
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt
+pip install -r requirements.lock --extra-index-url https://download.pytorch.org/whl/cpu   # versions exactes de la CI
 
 export SUPABASE_URL=https://xxxx.supabase.co
 export SUPABASE_SERVICE_ROLE_KEY=...      # Supabase → Project Settings → API Keys (secret, ne jamais committer)

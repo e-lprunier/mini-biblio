@@ -54,7 +54,7 @@ npm run dev        # http://localhost:3000 (mode local)
 ### Activer Supabase (comptes, synchronisation, profils publics)
 
 1. Vercel → projet → *Storage* → **Supabase** (intégration) : crée la base et renseigne `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-2. Supabase → *SQL Editor* → exécuter `supabase/migrations/0001_init.sql`.
+2. Supabase → *SQL Editor* → exécuter, dans l'ordre, `supabase/migrations/0001_init.sql` puis `0002_confidentialite.sql` (profils privés non listables, pseudo neutre à l'inscription, images en https).
 3. Supabase → *Authentication → URL Configuration* : Site URL = l'URL de l'app, Redirect URL = `https://<app>/**`.
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
@@ -79,7 +79,7 @@ flowchart LR
 
 ### Méthode
 
-1. **Représentation des livres** — chaque livre (titre, auteur, thèmes, résumé) est encodé par [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2), un modèle *sentence-transformers* multilingue (les résumés sont en français) qui produit des vecteurs de 384 dimensions, stockés dans Postgres via **pgvector**.
+1. **Représentation des livres** — chaque livre (titre, auteur, thèmes, résumé) est encodé par [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2), un modèle *sentence-transformers* multilingue (les résumés sont en français) qui produit des vecteurs de 384 dimensions, stockés dans Postgres via **pgvector**. Le modèle ne lit que 128 tokens (≈ 500 caractères) : le résumé est découpé en morceaux d'environ 350 caractères, chacun précédé du titre, de l'auteur et des thèmes, et le vecteur du livre est la moyenne de ses morceaux (4 au plus). La version du modèle est figée et enregistrée avec chaque vecteur : si elle change, tous les vecteurs sont recalculés.
 2. **Profil de goût** — moyenne des embeddings pondérée par la note :
    $$\vec p = \frac{\sum_i w_i \, \vec e_i}{\lVert \sum_i w_i \, \vec e_i \rVert}, \qquad w_i = \text{note}_i - 2{,}5$$
    Un 5★ pèse +2,5 ; un 1★ pèse −1,5 et **éloigne** le profil de ce type de livre. Sans note : lu +0,5, envie +0,3, abandonné −0,5.

@@ -12,7 +12,7 @@ import { Avatar } from "@/components/Avatar";
 import { Stats } from "@/components/Stats";
 import { Books, ViewToggle, useView } from "@/components/Books";
 
-type State = { status: "loading" } | { status: "missing" } | { status: "private"; profile: Profile } | { status: "ok"; profile: Profile; books: Book[] };
+type State = { status: "loading" } | { status: "missing" } | { status: "error" } | { status: "private"; profile: Profile } | { status: "ok"; profile: Profile; books: Book[] };
 
 export function PublicProfile() {
   const { username } = useParams<{ username: string }>();
@@ -24,10 +24,13 @@ export function PublicProfile() {
     if (!isCloud) return;
     (async () => {
       const sb = supabase();
-      const { data: p } = await sb.from("profiles").select("*").eq("username", username.toLowerCase()).maybeSingle();
+      // Fonction SQL (migration 0002) : un profil privé n'y expose que son pseudo.
+      const { data: found, error } = await sb.rpc("profile_lookup", { p_username: username.toLowerCase() });
+      if (error) return setState({ status: "error" }); // panne réseau ou base : ce n'est pas « introuvable »
+      const p = Array.isArray(found) ? found[0] : null;
       if (!p) return setState({ status: "missing" });
       const profile = fromProfileRow(p);
-      const mine = session?.user.id === profile.id;
+      const mine = !!profile.id && session?.user.id === profile.id;
       if (!profile.isPublic && !mine) return setState({ status: "private", profile });
       const { data: rows } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
       setState({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)) });
@@ -36,6 +39,8 @@ export function PublicProfile() {
 
   if (!isCloud) return <p className="py-20 text-center italic text-parchment-mute">Les profils publics nécessitent la synchronisation en ligne.</p>;
   if (state.status === "loading") return <p className="py-20 text-center italic text-parchment-mute">On cherche ce lecteur…</p>;
+  if (state.status === "error")
+    return <p role="alert" className="py-20 text-center italic text-parchment-mute">Impossible de charger ce profil pour l&apos;instant. Réessayez plus tard.</p>;
   if (state.status === "missing")
     return (
       <div className="py-20 text-center">
