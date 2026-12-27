@@ -153,9 +153,15 @@ function toRow(b: Partial<Book>): Partial<Row> {
 
 export class SupabaseRepo implements BookRepo {
   async list() {
+    // Depuis les amis, la RLS laisse lire les livres des amis et des profils publics :
+    // ma bibliothèque doit donc filtrer explicitement sur mon identifiant.
+    const { data: auth } = await supabase().auth.getSession();
+    const uid = auth.session?.user.id;
+    if (!uid) return [];
     const { data, error } = await supabase()
       .from("books")
       .select(BOOK_COLUMNS)
+      .eq("user_id", uid)
       .order("created_at", { ascending: false });
     if (error) throw error;
     return (data as Row[]).map(fromRow);
