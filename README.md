@@ -101,13 +101,16 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 **Limite principale :** une seule bibliothèque, la mienne. Les livres cachés ne sont pas indépendants (mêmes goûts, mêmes auteurs) : ces chiffres décrivent le comportement du moteur sur ma bibliothèque, pas une performance générale.
 
 <!-- EVAL:START -->
-| Métrique | Moteur | Aléatoire |
-|---|---|---|
-| **Hit Rate@10** | **0,31** | 0,10 |
-| **Rang médian** (sur 96) | **29** | 48,5 |
-| **MRR** | **0,15** | ≈ 0,05 |
+**Résultat publié jusqu'ici (ancien protocole, 14/12/2026)** : le livre caché revenait dans le top 10 pour **4 livres sur 13** (Hit Rate@10 = 0,31), contre 0,10 attendu au hasard.
 
-*Mesuré le 14/12/2026 sur ma bibliothèque (13 livres notés ≥ 4★, 95 distracteurs de genres variés). Le moteur replace un livre apprécié dans le top 10 trois fois plus souvent que le hasard. Résultat à interpréter avec prudence vu la taille de l'échantillon : l'évaluation est relancée chaque nuit (artefact `eval-results.json` du workflow).*
+| Métrique | Moteur | Hasard |
+|---|---|---|
+| Hit Rate@10 [IC 95 % Wilson] | 0,31 [0,13 – 0,58] | 0,10 |
+| Rang médian (sur 96) | 29 | 48,5 |
+
+Avec n = 13, l'intervalle de confiance est large : il exclut le hasard de peu, mais ne permet pas d'affirmer « 3× mieux que le hasard ». Ce chiffre surestimait aussi la difficulté réelle : un seul tirage de distracteurs, de genres très éloignés (cuisine, sport…), dont une partie venait des recommandations du moteur lui-même, et les autres livres de l'auteur restaient dans le profil.
+
+*Le protocole ci-dessus remplace celui-ci. Les nouveaux tableaux (distracteurs faciles et difficiles, livre ou auteur caché, toutes les références) seront générés par la CI à partir de `eval-results.json` (`python -m minibiblio_recos.evaluate --from-json eval-results.json --readme ../README.md`), avec la date et le commit de la mesure.*
 <!-- EVAL:END -->
 
 ### Pistes d'amélioration

@@ -23,6 +23,7 @@ bootstrap sur les livres cachés pour le reste). Attention : les livres cachés 
 indépendants ; avec un seul lecteur, l'intervalle mesure la variabilité entre ses livres, pas entre lecteurs.
 
 Usage : python -m minibiblio_recos.evaluate [--readme ../README.md]   (lecture seule sur la base)
+        python -m minibiblio_recos.evaluate --from-json eval-results.json --readme ../README.md   (artefact de la CI)
 """
 
 from __future__ import annotations
@@ -346,8 +347,16 @@ def main() -> None:
     ap.add_argument("--readme", type=Path, help="met à jour la section <!-- EVAL --> de ce README")
     ap.add_argument("--draws", type=int, default=DRAWS)
     ap.add_argument("--cache", type=Path, default=Path("eval-cache"))
+    ap.add_argument("--from-json", type=Path, help="ne recalcule rien : régénère le tableau à partir d'un eval-results.json (artefact de la CI)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+    if args.from_json:
+        md = markdown(json.loads(args.from_json.read_text(encoding="utf-8")))
+        print(md)
+        if args.readme:
+            update_readme(args.readme, md)
+        return
 
     from .candidates import GoogleBooks
     from .run import EMBEDDING_VERSION, Embedder, candidates_for  # import tardif : charge sentence-transformers
