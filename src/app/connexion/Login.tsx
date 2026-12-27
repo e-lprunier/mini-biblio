@@ -10,6 +10,10 @@ import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/Turnstile";
 
 type Mode = "in" | "up" | "reset";
 
+/** Renvoi de l'e-mail de confirmation : une minute d'attente entre deux envois (comme Supabase), 3 renvois au plus. */
+const RESEND_COOLDOWN_S = 60;
+const RESEND_MAX = 3;
+
 const SUBMIT: Record<Mode, string> = {
   in: "Entrer dans la bibliothèque",
   up: "Créer mon compte",
@@ -30,12 +34,26 @@ export function Login() {
   const [captchaDown, setCaptchaDown] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   const needsCaptcha = Boolean(TURNSTILE_SITE_KEY);
+  // Adresse en attente de confirmation : affiche l'écran « Vérifie ta boîte mail » à la place du formulaire.
+  const [pending, setPending] = useState<string | null>(null);
+  const [pendingFromSignIn, setPendingFromSignIn] = useState(false);
+  const [resends, setResends] = useState(0);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const cooldown = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
+
+  useEffect(() => {
+    if (!cooldownUntil) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [cooldownUntil]);
 
   useEffect(() => {
     if (!isCloud || session) router.replace("/");
   }, [session, router]);
 
   function switchTo(m: Mode) {
+    setPending(null);
     setMode(m);
     setError(null);
     setInfo(null);
@@ -49,18 +67,57 @@ export function Login() {
     setInfo(null);
     const auth = supabase().auth;
     const captchaToken = captcha ?? undefined;
-    const { error: err } =
-      mode === "in"
-        ? await auth.signInWithPassword({ email, password, options: { captchaToken } })
-        : mode === "up"
-          ? await auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin, captchaToken } })
-          : await auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/mot-de-passe`, captchaToken });
+    let needsConfirmation = false;
+    let err;
+    if (mode === "up") {
+      const res = await auth.signUp({ email, password, options: { emailRedirectTo: `${window.location.origin}/confirmer`, captchaToken } });
+      err = res.error;
+      // Pas de session : l'adresse doit être confirmée. (Si le compte existe déjà, Supabase répond de la même façon
+      // sans envoyer d'e-mail : on ne révèle pas quelles adresses sont inscrites.)
+      needsConfirmation = !res.error && !res.data.session;
+    } else if (mode === "in") {
+      err = (await auth.signInWithPassword({ email, password, options: { captchaToken } })).error;
+    } else {
+      err = (await auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/mot-de-passe`, captchaToken })).error;
+    }
     setBusy(false);
     if (needsCaptcha) setResetKey((k) => k + 1); // un jeton anti-robot ne sert qu'une fois
+    // Connexion avant d'avoir confirmé l'adresse : même écran qu'après l'inscription, avec le renvoi du lien.
+    if (err?.code === "email_not_confirmed") return awaitConfirmation(email, true);
     if (err) return setError(authMessage(err));
-    if (mode === "up") setInfo("Compte créé. Vérifie tes e-mails pour confirmer ton adresse, puis connecte-toi.");
+    if (needsConfirmation) return awaitConfirmation(email, false);
     // Même message que le compte existe ou non : on ne révèle pas quelles adresses sont inscrites.
     if (mode === "reset") setInfo("Si un compte existe pour cette adresse, tu vas recevoir un lien pour choisir un nouveau mot de passe. Pense à regarder les indésirables.");
+  }
+
+  function awaitConfirmation(address: string, fromSignIn: boolean) {
+    setPending(address);
+    setPendingFromSignIn(fromSignIn);
+    setPassword("");
+    setResends(0);
+    // Juste après l'inscription, l'e-mail vient de partir : on attend une minute avant de proposer un renvoi.
+    setCooldownUntil(fromSignIn ? 0 : Date.now() + RESEND_COOLDOWN_S * 1000);
+    setNow(Date.now());
+    setInfo(null);
+  }
+
+  async function resend() {
+    if (!pending || cooldown > 0 || resends >= RESEND_MAX || (needsCaptcha && !captcha)) return;
+    setBusy(true);
+    setError(null);
+    setInfo(null);
+    const { error: err } = await supabase().auth.resend({
+      type: "signup",
+      email: pending,
+      options: { emailRedirectTo: `${window.location.origin}/confirmer`, captchaToken: captcha ?? undefined },
+    });
+    setBusy(false);
+    if (needsCaptcha) setResetKey((k) => k + 1);
+    setCooldownUntil(Date.now() + RESEND_COOLDOWN_S * 1000);
+    setNow(Date.now());
+    if (err) return setError(authMessage(err));
+    setResends((n) => n + 1);
+    setInfo("C'est envoyé. Le nouveau lien remplace l'ancien.");
   }
 
   const fieldError = (f: AuthMessage["field"]) =>
@@ -69,6 +126,65 @@ export function Login() {
         {error.text}
       </p>
     ) : null;
+
+  if (pending) {
+    const exhausted = resends >= RESEND_MAX;
+    return (
+      <div className="rise mx-auto max-w-sm py-12">
+        <h1 className="gilt text-center text-4xl">Vérifie ta boîte mail</h1>
+        <p className="fleuron my-5 text-lg">❦</p>
+        <div className="panel space-y-4 p-5">
+          {pendingFromSignIn ? (
+            <p role="alert">
+              Ton adresse <strong className="break-all text-parchment">{pending}</strong> n&apos;est pas encore confirmée. Ouvre le lien
+              reçu par e-mail à l&apos;inscription, ou demande-en un nouveau.
+            </p>
+          ) : (
+            <p>
+              Un lien de confirmation part vers <strong className="break-all text-parchment">{pending}</strong>. Ouvre-le pour activer
+              ton compte, puis connecte-toi.
+            </p>
+          )}
+          <p className="text-sm text-parchment-mute">
+            Rien reçu après quelques minutes ? Regarde dans les indésirables, ou vérifie l&apos;adresse : une faute de frappe
+            et le lien part ailleurs.
+          </p>
+          {exhausted ? (
+            <p className="text-sm text-parchment-dim">
+              Le lien a été renvoyé plusieurs fois. Attends un peu, puis réessaie depuis la connexion.
+            </p>
+          ) : (
+            <>
+              {needsCaptcha && cooldown === 0 && (
+                <div>
+                  <Turnstile onToken={setCaptcha} onError={() => setCaptchaDown(true)} resetKey={resetKey} />
+                  {fieldError("captcha")}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={resend}
+                disabled={busy || cooldown > 0 || (needsCaptcha && !captcha)}
+                className="btn-brass w-full py-2.5 disabled:opacity-60"
+              >
+                {cooldown > 0 ? `Renvoyer l'e-mail (dans ${cooldown} s)` : "Renvoyer l'e-mail"}
+              </button>
+            </>
+          )}
+          {fieldError("form")}
+          {fieldError("email")}
+          {info && (
+            <p role="status" className="text-sm text-parchment-dim">
+              {info}
+            </p>
+          )}
+        </div>
+        <button onClick={() => switchTo("in")} className="mt-4 w-full text-center text-sm text-brass">
+          Retour à la connexion
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="rise mx-auto max-w-sm py-12">
