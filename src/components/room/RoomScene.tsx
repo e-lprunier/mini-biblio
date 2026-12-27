@@ -218,7 +218,7 @@ function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: 
   const current = reading[0];
   const others = reading.length - 1;
   const glow = useFirstVisitsGlow(!!current);
-  const { openBook, spine } = SPOTS;
+  const { openBook } = SPOTS;
   if (!current) return null;
 
   return (
@@ -230,15 +230,6 @@ function TableReading({ reading, onPick, onOthers }: { reading: Book[]; onPick: 
         onClick={(e) => onPick(current, e.currentTarget.getBoundingClientRect(), e.currentTarget)}
       >
         {glow && <span className="table-glow" aria-hidden />}
-        {/* Marque-page : un fin ruban doré glissé dans la reliure */}
-        <span
-          className="bookmark-ribbon"
-          aria-hidden
-          style={{
-            left: `${((spine.x - openBook.left) / openBook.width) * 100}%`,
-            top: `${((spine.y - openBook.top) / openBook.height) * 100}%`,
-          }}
-        />
       </button>
 
       {others > 0 && (
