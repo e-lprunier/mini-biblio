@@ -75,7 +75,12 @@ update public.books           set cover_url  = null where cover_url  is not null
 update public.recommendations set cover_url  = null where cover_url  is not null and cover_url  !~ '^https://';
 update public.profiles        set avatar_url = null where avatar_url is not null and avatar_url !~ '^https://';
 
-alter table public.books           add constraint books_cover_url_https           check (cover_url  is null or cover_url  ~ '^https://[^\s"''<>]+$');
+-- « drop … if exists » d'abord : la migration peut être relancée sans erreur.
+alter table public.books           drop constraint if exists books_cover_url_https;
+alter table public.recommendations drop constraint if exists recommendations_cover_url_https;
+alter table public.profiles        drop constraint if exists profiles_avatar_url_https;
+
+alter table public.books           add constraint books_cover_url_https          check (cover_url  is null or cover_url  ~ '^https://[^\s"''<>]+$');
 alter table public.recommendations add constraint recommendations_cover_url_https check (cover_url  is null or cover_url  ~ '^https://[^\s"''<>]+$');
 alter table public.profiles        add constraint profiles_avatar_url_https       check (avatar_url is null or avatar_url ~ '^https://[^\s"''<>]+$');
 

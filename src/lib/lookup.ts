@@ -1,19 +1,27 @@
 import type { BookCandidate } from "./types";
 import { cleanIsbn } from "./normalize";
-import { apiFetch } from "./apiFetch";
+import { apiFetch, ApiRefused, isRefusal } from "./apiFetch";
 
 /* Côté navigateur : on interroge notre propre API (/api/livres),
-   qui combine Google Books, la BnF et Open Library côté serveur. */
+   qui combine Google Books, la BnF et Open Library côté serveur.
+   Un refus de l'API (401, 429) lève `ApiRefused` ; une panne réseau donne simplement « rien trouvé ». */
+
+async function getJson(url: string): Promise<Record<string, unknown> | null> {
+  let r: Response;
+  try {
+    r = await apiFetch(url);
+  } catch {
+    return null;
+  }
+  if (isRefusal(r)) throw new ApiRefused(r.status);
+  return r.ok ? r.json().catch(() => null) : null;
+}
 
 export async function lookupIsbn(raw: string): Promise<BookCandidate | null> {
   const isbn = cleanIsbn(raw);
   if (!isbn) return null;
-  try {
-    const r = await apiFetch(`/api/livres?isbn=${isbn}`);
-    return r.ok ? ((await r.json()).book as BookCandidate | null) : null;
-  } catch {
-    return null;
-  }
+  const data = await getJson(`/api/livres?isbn=${isbn}`);
+  return (data?.book as BookCandidate | null) ?? null;
 }
 
 export async function searchBooks(query: string, max = 8): Promise<BookCandidate[]> {
@@ -24,10 +32,6 @@ export async function searchBooks(query: string, max = 8): Promise<BookCandidate
     const one = await lookupIsbn(asIsbn);
     return one ? [one] : [];
   }
-  try {
-    const r = await apiFetch(`/api/livres?q=${encodeURIComponent(q)}&max=${max}`);
-    return r.ok ? ((await r.json()).books as BookCandidate[]) : [];
-  } catch {
-    return [];
-  }
+  const data = await getJson(`/api/livres?q=${encodeURIComponent(q)}&max=${max}`);
+  return (data?.books as BookCandidate[] | undefined) ?? [];
 }

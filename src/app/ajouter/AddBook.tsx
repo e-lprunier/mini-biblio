@@ -24,7 +24,12 @@ export function AddBook() {
   async function onIsbn(isbn: string) {
     setLoading(true);
     setNotFound(null);
-    const c = await lookupIsbn(isbn);
+    let c: BookCandidate | null;
+    try {
+      c = await lookupIsbn(isbn);
+    } catch {
+      return setLoading(false); // refus de l'API : le message s'affiche en haut, ce n'est pas « introuvable »
+    }
     setLoading(false);
     if (c) setCandidate(c);
     else setNotFound(isbn);
@@ -112,7 +117,7 @@ function SearchPanel({ onPick }: { onPick: (c: BookCandidate) => void }) {
     const id = ++seq.current;
     if (q.trim().length < 3) return;
     const t = setTimeout(async () => {
-      const r = await searchBooks(q);
+      const r = await searchBooks(q).catch(() => [] as BookCandidate[]);
       if (id === seq.current) {
         setResults(r);
         setLoading(false);

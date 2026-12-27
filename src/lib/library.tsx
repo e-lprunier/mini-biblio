@@ -7,6 +7,7 @@ import type { Book, NewBook, Profile, Status } from "./types";
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 import { lookupIsbn } from "./lookup";
+import { API_REFUSED } from "./apiFetch";
 
 interface LibraryCtx {
   ready: boolean;
@@ -147,8 +148,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       for (const b of todo) {
         if (cancelled) return;
+        let found;
+        try {
+          found = await lookupIsbn(b.isbn!);
+        } catch {
+          break; // refus de l'API (limite atteinte…) : ce livre et les suivants seront retentés plus tard
+        }
         tried.push(b.id);
-        const found = await lookupIsbn(b.isbn!);
         if (!found) continue;
         const patch: Partial<Book> = {};
         if (!b.summary && found.summary) patch.summary = found.summary;
@@ -220,6 +226,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   );
 
   const dismissError = useCallback(() => setError(null), []);
+
+  // Refus de notre API (session expirée, limite atteinte) : on l'explique au lieu de laisser croire « rien trouvé ».
+  useEffect(() => {
+    const onRefused = (e: Event) => setError((e as CustomEvent<string>).detail);
+    window.addEventListener(API_REFUSED, onRefused);
+    return () => window.removeEventListener(API_REFUSED, onRefused);
+  }, []);
 
   const signedOut = isCloud && !session;
   const value: LibraryCtx = {

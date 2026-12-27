@@ -157,10 +157,15 @@ function Enrich({ book, onPatch }: { book: Book; onPatch: (p: Partial<Book>) => 
 
   async function run() {
     setState("loading");
-    let found = book.isbn ? await lookupIsbn(book.isbn) : null;
-    if (!found) {
-      const results = await searchBooks(`${book.title} ${book.author}`, 6);
-      found = results.find((r) => findMatch(r, [book])) ?? null;
+    let found;
+    try {
+      found = book.isbn ? await lookupIsbn(book.isbn) : null;
+      if (!found) {
+        const results = await searchBooks(`${book.title} ${book.author}`, 6);
+        found = results.find((r) => findMatch(r, [book])) ?? null;
+      }
+    } catch {
+      return setState("idle"); // refus de l'API : le message s'affiche en haut, on pourra réessayer
     }
     if (!found) return setState("none");
     const patch: Partial<Book> = {};

@@ -11,14 +11,15 @@ function toSeed(raw: unknown): SeedBook | null {
   if (!raw || typeof raw !== "object") return null;
   const b = raw as Record<string, unknown>;
   const title = str(b.title, 300);
-  if (!title) return null;
+  // Statut inconnu : le livre est ignoré (comme avant), plutôt que compté à tort comme une envie.
+  if (!title || typeof b.status !== "string" || !STATUS_IDS.has(b.status)) return null;
   const rating = typeof b.rating === "number" && b.rating >= 0.5 && b.rating <= 5 ? b.rating : null;
   return {
     title,
     author: str(b.author, 200),
     isbn: typeof b.isbn === "string" && b.isbn ? b.isbn.slice(0, 20) : null,
     categories: Array.isArray(b.categories) ? b.categories.slice(0, 8).map((c) => str(c, 100)).filter(Boolean) : [],
-    status: (typeof b.status === "string" && STATUS_IDS.has(b.status) ? b.status : "wishlist") as Status,
+    status: b.status as Status,
     rating,
   };
 }
@@ -26,8 +27,9 @@ function toSeed(raw: unknown): SeedBook | null {
 /** POST /api/recommandations  { books: SeedBook[], dismissed: string[] }
     Le navigateur envoie sa bibliothèque (il l'a déjà) : pas besoin d'accès à la base ici. */
 export async function POST(req: NextRequest) {
-  // Jusqu'à 10 appels Google Books par requête : limite plus stricte que la recherche.
-  const denied = await guard(req, { name: "recommandations", limit: 20, windowMs: 60 * 60_000 });
+  // Jusqu'à 10 appels Google Books par requête (mis en cache 24 h côté serveur quand les goûts ne changent pas).
+  // La page recalcule à chaque changement de note ou de statut : 60 par heure laisse de la marge à un usage normal.
+  const denied = await guard(req, { name: "recommandations", limit: 60, windowMs: 60 * 60_000 });
   if (denied) return denied;
 
   let body: unknown;

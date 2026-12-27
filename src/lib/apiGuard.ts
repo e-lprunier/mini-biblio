@@ -31,8 +31,10 @@ function hit(key: string, limit: number, windowMs: number): number | null {
   return c.count > limit ? Math.ceil((c.reset - now) / 1000) : null;
 }
 
+/** IP du client. Sur Vercel, `x-real-ip` est posé par la plateforme (le client ne peut pas le choisir) ;
+    `x-forwarded-for` n'est qu'un repli, falsifiable derrière un proxy qui l'allonge au lieu de le remplacer. */
 function clientIp(req: NextRequest) {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "inconnu";
+  return req.headers.get("x-real-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "inconnu";
 }
 
 export interface GuardOptions {
@@ -50,6 +52,9 @@ export async function guard(req: NextRequest, { name, limit, windowMs }: GuardOp
     const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
     if (!token) return NextResponse.json({ error: "Connexion requise" }, { status: 401 });
     const { data, error } = await supabaseAs(token).auth.getUser(token);
+    // Panne de Supabase Auth (réseau, 5xx) : ce n'est pas la faute de la session.
+    if (error && (!error.status || error.status >= 500))
+      return NextResponse.json({ error: "Service d'authentification indisponible" }, { status: 503 });
     if (error || !data.user) return NextResponse.json({ error: "Session invalide" }, { status: 401 });
     who = `u:${data.user.id}`;
   } else {
