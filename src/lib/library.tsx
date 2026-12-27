@@ -1,9 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
-import type { Book, NewBook, Profile, Status } from "./types";
+import { statusLabel, type Book, type NewBook, type Profile, type Status } from "./types";
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 import { lookupIsbn } from "./lookup";
@@ -25,10 +25,20 @@ interface LibraryCtx {
   setStatus(book: Book, status: Status): Promise<void>;
   /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
   remove(id: string): Promise<boolean>;
+  /** Retire le livre de l'écran tout de suite ; la suppression n'est enregistrée qu'après le délai d'annulation. */
+  removeWithUndo(book: Book): void;
+  /** Message bref en bas de l'écran, avec un bouton « Annuler » si `undo` est fourni. */
+  toast: Toast | null;
+  notify(text: string, undo?: () => void): void;
+  dismissToast(): void;
   reload(): Promise<void>;
   /** Affiche un message d'erreur dans le bandeau de l'app. */
   reportError(msg: string): void;
 }
+
+export type Toast = { id: number; text: string; undo?: () => void };
+/** Durée pendant laquelle « Annuler » reste possible. */
+export const UNDO_MS = 5000;
 
 const Ctx = createContext<LibraryCtx | null>(null);
 
@@ -68,6 +78,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [authChecked, setAuthChecked] = useState(!isCloud);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  /** Suppressions en attente : livre et minuteur, par identifiant. */
+  const pending = useRef(new Map<string, { book: Book; timer: ReturnType<typeof setTimeout> }>());
   const router = useRouter();
   const pathname = usePathname();
 
@@ -106,7 +118,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       .list()
       .then((list) => {
         if (cancelled) return;
-        setBooks(list);
+        setBooks(list.filter((b) => !pending.current.has(b.id)));
         setError(null);
       })
       .catch((e) => {
@@ -122,7 +134,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const reload = useCallback(async () => {
     try {
-      setBooks(await repo.list());
+      setBooks((await repo.list()).filter((b) => !pending.current.has(b.id)));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur de chargement");
@@ -250,10 +262,81 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [repo, reload],
   );
 
+  /* ---------- Messages et annulation ---------- */
+
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const dismissToast = useCallback(() => {
+    clearTimeout(toastTimer.current);
+    setToast(null);
+  }, []);
+  const notify = useCallback((text: string, undo?: () => void) => {
+    clearTimeout(toastTimer.current);
+    setToast({ id: Date.now(), text, undo });
+    toastTimer.current = setTimeout(() => setToast(null), UNDO_MS);
+  }, []);
+
   const setStatus = useCallback(
-    (book: Book, status: Status) => update(book.id, statusPatch(book, status)),
-    [update],
+    async (book: Book, status: Status) => {
+      if (book.status === status) return;
+      const patch = statusPatch(book, status);
+      // Valeurs d'avant, pour « Annuler » (seulement les champs modifiés)
+      const before = Object.fromEntries(Object.keys(patch).map((k) => [k, book[k as keyof Book]])) as Partial<Book>;
+      await update(book.id, patch);
+      notify(`Rangé dans « ${statusLabel(status)} »`, () => {
+        dismissToast();
+        update(book.id, before);
+      });
+    },
+    [update, notify, dismissToast],
   );
+
+
+  const commitRemove = useCallback(
+    async (id: string) => {
+      const p = pending.current.get(id);
+      if (!p) return;
+      clearTimeout(p.timer);
+      pending.current.delete(id);
+      try {
+        await repo.remove(id);
+      } catch (e) {
+        await reload(); // le livre existe toujours : on le remet
+        setError(e instanceof Error ? e.message : "Suppression impossible");
+      }
+    },
+    [repo, reload],
+  );
+
+  const removeWithUndo = useCallback(
+    (book: Book) => {
+      setBooks((xs) => xs.filter((b) => b.id !== book.id));
+      const timer = setTimeout(() => commitRemove(book.id), UNDO_MS);
+      pending.current.set(book.id, { book, timer });
+      notify(`« ${book.title} » retiré`, () => {
+        const p = pending.current.get(book.id);
+        if (!p) return;
+        clearTimeout(p.timer);
+        pending.current.delete(book.id);
+        dismissToast();
+        setBooks((xs) => [...xs, p.book].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)));
+      });
+    },
+    [commitRemove, notify, dismissToast],
+  );
+
+  // L'app passe en arrière-plan ou se ferme : les suppressions en attente partent tout de suite.
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState === "hidden") for (const id of [...pending.current.keys()]) commitRemove(id);
+    };
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", flush);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [commitRemove]);
 
   const remove = useCallback(
     async (id: string) => {
@@ -297,6 +380,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     update,
     setStatus,
     remove,
+    removeWithUndo,
+    toast,
+    notify,
+    dismissToast,
     reload,
   };
 

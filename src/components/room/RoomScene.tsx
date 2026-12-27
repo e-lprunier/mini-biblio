@@ -150,8 +150,8 @@ function RoomHotspots({
       key={side}
       aria-label={
         side === "left"
-          ? `S'approcher de la Wishlist (${wishlistCount} livres)`
-          : `S'approcher de ma bibliothèque (${ownedCount} livres)`
+          ? `S'approcher de la Wishlist (${wishlistCount} livre${wishlistCount > 1 ? "s" : ""})`
+          : `S'approcher de ma bibliothèque (${ownedCount} livre${ownedCount > 1 ? "s" : ""})`
       }
       onClick={() => onApproach(side)}
       className="room-hotspot"

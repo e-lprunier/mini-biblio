@@ -114,8 +114,19 @@ export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
   );
 }
 
+/** Chargement : des dos de livres en attente plutôt qu'un écran vide. */
 export function Loading() {
-  return <p className="py-24 text-center italic text-parchment-mute">On allume la lampe…</p>;
+  return (
+    <div role="status" className="mx-auto max-w-5xl space-y-6 py-6">
+      <div className="skeleton mx-auto h-9 w-56 rounded" aria-hidden />
+      <div className="grid grid-cols-3 gap-4 sm:grid-cols-5 lg:grid-cols-6" aria-hidden>
+        {Array.from({ length: 12 }, (_, i) => (
+          <div key={i} className="skeleton aspect-[2/3] rounded-[3px]" />
+        ))}
+      </div>
+      <p className="text-center text-sm italic text-parchment-mute">On allume la lampe…</p>
+    </div>
+  );
 }
 
 export function Empty() {

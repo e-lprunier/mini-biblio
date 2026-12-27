@@ -16,10 +16,9 @@ import { BuyLinks } from "@/components/BuyLinks";
 
 export function BookDetail() {
   const { id } = useParams<{ id: string }>();
-  const { books, ready, update, setStatus, remove } = useLibrary();
+  const { books, ready, update, setStatus, removeWithUndo } = useLibrary();
   const router = useRouter();
   const book = books.find((b) => b.id === id);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [fullSummary, setFullSummary] = useState(false);
   useDocumentTitle(book?.title);
 
@@ -122,22 +121,16 @@ export function BookDetail() {
       <p className="fleuron text-lg">❦</p>
 
       <div className="flex justify-center pb-4">
-        {confirmDelete ? (
-          <div className="flex items-center gap-3">
-            <span className="text-parchment-dim">Retirer définitivement ce livre ?</span>
-            <button
-              onClick={async () => { if (await remove(book.id)) router.push("/"); }}
-              className="hit rounded-full bg-leather px-4 py-1.5 text-parchment"
-            >
-              Oui, retirer
-            </button>
-            <button onClick={() => setConfirmDelete(false)} className="hit text-parchment-mute">Annuler</button>
-          </div>
-        ) : (
-          <button onClick={() => setConfirmDelete(true)} className="hit flex items-center gap-2 text-sm text-parchment-mute hover:text-leather-light">
-            <Trash2 size={15} /> Retirer de la bibliothèque
-          </button>
-        )}
+        {/* Pas de confirmation : le livre est retiré tout de suite et « Annuler » le remet pendant 5 secondes. */}
+        <button
+          onClick={() => {
+            router.push(book.status === "wishlist" ? "/wishlist" : "/");
+            removeWithUndo(book);
+          }}
+          className="hit flex items-center gap-2 text-sm text-parchment-mute hover:text-leather-light"
+        >
+          <Trash2 size={15} /> Retirer de la bibliothèque
+        </button>
       </div>
     </article>
   );
