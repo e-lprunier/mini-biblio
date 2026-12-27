@@ -17,7 +17,8 @@ export default function Confidentialite() {
       <ul>
         <li><strong>Compte :</strong> votre adresse e-mail. Avec « Continuer avec Google », Google nous transmet aussi votre nom et votre photo de profil : ils ne sont pas recopiés dans votre profil Mini-biblio. Aucun autre accès à votre compte Google n&apos;est demandé.</li>
         <li><strong>Profil :</strong> le pseudo, le nom affiché, la bio et le choix public ou privé que vous renseignez.</li>
-        <li><strong>Bibliothèque :</strong> les livres que vous ajoutez, leur statut, vos notes et vos avis.</li>
+        <li><strong>Bibliothèque :</strong> les livres que vous ajoutez, leur statut, vos notes, vos avis et la page atteinte dans vos lectures en cours (elle n&apos;apparaît pas dans le fil de vos amis).</li>
+        <li><strong>Objectif de lecture :</strong> le nombre de livres que vous vous fixez pour l&apos;année, si vous en choisissez un. Il est enregistré avec votre profil et n&apos;est pas affiché sur votre page publique.</li>
         <li><strong>Recommandations :</strong> les suggestions calculées à partir de vos livres et celles que vous écartez.</li>
         <li><strong>Amis :</strong> les demandes d&apos;ami envoyées et reçues, vos amis, les lecteurs que vous bloquez, et un lien d&apos;invitation personnel. Un refus est conservé 30 jours, sans que l&apos;autre lecteur en soit informé, pour empêcher une nouvelle demande.</li>
         <li><strong>Fil d&apos;activité :</strong> quand vous commencez un livre, le terminez (avec votre note) ou l&apos;ajoutez à votre wishlist, un événement est enregistré pour vos amis : titre, auteur, couverture et note. Le texte de vos avis n&apos;y figure jamais. Les livres importés en lot et les lectures anciennes n&apos;y apparaissent pas.</li>

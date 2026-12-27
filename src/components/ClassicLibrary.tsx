@@ -7,6 +7,7 @@ import { Books, ViewToggle, useView } from "@/components/Books";
 import { useLibrary } from "@/lib/library";
 import { STATUSES, type Status } from "@/lib/types";
 import { normalize } from "@/lib/normalize";
+import { ProgressBar, progressOf } from "@/components/ReadingProgress";
 import { BookCover } from "@/components/BookCover";
 
 type Tab = Status | "tout";
@@ -45,16 +46,26 @@ export function ClassicLibrary({ onRoom }: { onRoom?: () => void }) {
           <h2 className="smallcaps mb-3 text-brass">Sur la table de lecture</h2>
           <div className="no-scrollbar -mx-4 flex gap-4 overflow-x-auto px-4 pb-2">
             {reading.map((b) => (
-              <Link key={b.id} href={`/livre/${b.id}`} className="panel flex w-[300px] shrink-0 gap-4 p-3 hover:border-brass/50">
+              <Link key={b.id} href={`/livre/${b.id}#progression`} className="panel flex w-[300px] shrink-0 gap-4 p-3 hover:border-brass/50">
                 <BookCover book={b} className="w-20 shrink-0" />
                 <div className="min-w-0 py-1">
                   <p className="font-display text-xl leading-tight text-parchment line-clamp-2">{b.title}</p>
                   <p className="mt-1 text-sm italic text-parchment-mute line-clamp-1">{b.author}</p>
-                  {b.startedAt && (
-                    <p className="mt-3 text-xs text-parchment-mute">
-                      Commencé le {new Date(b.startedAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}
-                    </p>
+                  {progressOf(b) != null ? (
+                    <div className="mt-3 space-y-1">
+                      <ProgressBar value={progressOf(b)!} />
+                      <p className="text-xs text-parchment-mute">
+                        Page {b.currentPage} sur {b.pageCount} · {Math.round(progressOf(b)! * 100)} %
+                      </p>
+                    </div>
+                  ) : (
+                    b.startedAt && (
+                      <p className="mt-3 text-xs text-parchment-mute">
+                        Commencé le {new Date(b.startedAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}
+                      </p>
+                    )
                   )}
+                  <span className="mt-2 inline-block text-sm font-semibold text-brass-light">Reprendre →</span>
                 </div>
               </Link>
             ))}
