@@ -78,7 +78,9 @@ class FakeEmbedder(run.Embedder):
 class FakeGB:
     calls = 0
 
-    def search(self, q, max_results=20):
+    def search(self, q, max_results=20, start=0):
+        if start:
+            return []
         return [
             Candidate("Le mage du Kremlin", "Giuliano da Empoli", "9782072958687", "Roman politique sur un conseiller de Poutine, la politique russe."),
             Candidate("Le Prince — Édition prestige", "Nicolas Machiavel", None, "Traité politique classique."),
@@ -204,10 +206,10 @@ def test_failed_insert_keeps_previous_recos():
 
 def test_one_failing_reader_does_not_stop_the_others():
     class FlakyGB(FakeGB):
-        def search(self, q, max_results=20):
+        def search(self, q, max_results=20, start=0):
             if "cuisine" in q or self.fail:
                 raise requests.ConnectionError("réseau")
-            return super().search(q, max_results)
+            return super().search(q, max_results, start)
 
     emb, sb = FakeEmbedder(), FakeSB()
     gb = FlakyGB()
@@ -322,7 +324,8 @@ def _pool(n=40):
 
 def test_engine_ranks_held_book_first_against_off_topic_pool():
     books, ratings = _reader()
-    ranks = ev.evaluate_reader(books, ratings, _pool(), "livre", draws=3, n_distractors=20)
+    ranks, info = ev.evaluate_reader(books, ratings, _pool(), "livre", draws=3, n_distractors=20)
+    assert info == {"pool": 40, "distracteurs": 20, "ignore": False}
     assert len(ranks["moteur"]) == 3  # 3 livres notés ≥ 4★
     assert all(r == 1 for case in ranks["moteur"] for r in case)
     m = ev.summarize(np.array(ranks["hasard"]))
@@ -332,7 +335,8 @@ def test_engine_ranks_held_book_first_against_off_topic_pool():
 def test_distractors_by_the_readers_authors_are_excluded():
     books, ratings = _reader()
     pool = _pool() + [_it("L'Art de la guerre", "Machiavel", (1, 0, 0))]  # même auteur, même vecteur que Le Prince
-    ranks = ev.evaluate_reader(books, ratings, pool, "livre", draws=5, n_distractors=41)
+    ranks, info = ev.evaluate_reader(books, ratings, pool, "livre", draws=5, n_distractors=41)
+    assert info["pool"] == 40  # le livre de Machiavel a été retiré du pool
     assert all(r == 1 for case in ranks["moteur"] for r in case)  # sinon ex-aequo → rang 1,5
 
 
@@ -357,13 +361,76 @@ def test_baselines_behave_as_expected():
 def test_markdown_and_readme_update(tmp_path):
     books, ratings = _reader()
     res = ev.run_evaluation({"u1": (books, ratings)}, {"facile": lambda uid: _pool(), "difficile": lambda uid: _pool()}, draws=2)
-    res["parametres"] = {"date": "2026-12-27T00:00:00", "commit": "abcdef123", "embeddings": "m", "lecteurs": 1, "distracteurs": 99, "tirages": 2}
+    res["parametres"] = {"date": "2026-12-27T00:00:00", "commit": "abcdef123", "embeddings": "m", "lecteurs": 1, "distracteurs_max": 99, "tirages": 2}
     assert set(res["resultats"]) == {"facile", "difficile"} and set(res["resultats"]["facile"]) == {"livre", "auteur"}
     assert res["mmr"]["u1"]["lambda=1"]["hit_rate@10"] == 1.0
     md = ev.markdown(res)
     assert "n = 3 livres cachés" in md and "IC 95 %" in md and "abcdef1" in md
+    assert "2 tirages de 30 distracteurs parmi 40" in md  # le n réellement utilisé, pas « 99 »
+    assert "*Lecture :" in md
     readme = tmp_path / "README.md"
     readme.write_text("avant\n<!-- EVAL:START -->\nvieux\n<!-- EVAL:END -->\naprès", encoding="utf-8")
     ev.update_readme(readme, md)
     out = readme.read_text(encoding="utf-8")
     assert "vieux" not in out and out.startswith("avant") and out.endswith("après") and "Hit Rate@10" in out
+
+
+# ───────── Correctif lot 3 : n réel, variantes ignorées, pagination ─────────
+
+def test_sample_size_keeps_draws_different():
+    assert ev.sample_size(500) == 99
+    assert ev.sample_size(82) == 61    # avant : 82 → les 20 tirages étaient identiques
+    assert ev.sample_size(20) == 20
+    assert ev.sample_size(25) == 20
+
+
+def test_too_small_pool_is_reported_not_hidden():
+    books, ratings = _reader()
+    res = ev.run_evaluation({"u1": (books, ratings)}, {"facile": lambda uid: _pool(), "difficile": lambda uid: _pool(15)}, draws=2)
+    res["parametres"] = {"date": "2026-12-27", "commit": "abc1234", "embeddings": "m", "lecteurs": 1, "tirages": 2}
+    assert "difficile" not in res["resultats"]
+    assert res["pools"]["difficile"]["livre"] == [{"pool": 15, "distracteurs": 0, "ignore": True}]
+    md = ev.markdown(res)
+    assert "variante non mesurée — seulement 15 distracteurs" in md
+
+
+def _m(hit, lo, hi, ndcg=0.2, nlo=0.1, nhi=0.3):
+    return {"hit_rate@10": hit, "hit_rate@10_ic95": [lo, hi], "ndcg@10": ndcg, "ndcg@10_ic95": [nlo, nhi]}
+
+
+def test_verdict_is_cautious():
+    # Cas réel (run du 27/12, vrais candidats) : moteur 0,30 [0,14–0,53], hasard 0,24 [0,10–0,48]
+    text = ev.verdict({"moteur": _m(0.297, 0.135, 0.534, 0.132, 0.041, 0.242), "hasard": _m(0.238, 0.097, 0.476, 0.106, 0.09, 0.122),
+                       "profil_non_pondere": _m(0.324, 0.15, 0.56), "sans_poids_negatifs": _m(0.282, 0.125, 0.52),
+                       "auteur_themes": _m(0.332, 0.16, 0.57)})
+    assert "n'est pas distinguable du hasard" in text
+    assert "la pondération par la note n'apporte rien de mesurable" in text
+    assert "les poids négatifs : écart de +0,02 en Hit Rate@10, dans le bruit" in text
+    assert "Même auteur / mêmes thèmes fait au moins aussi bien" in text and "améliore" not in text
+    # Distracteurs faciles : nDCG disjoint du hasard, Hit Rate non
+    text = ev.verdict({"moteur": _m(0.43, 0.23, 0.66, 0.21, 0.09, 0.36), "hasard": _m(0.11, 0.03, 0.34, 0.05, 0.03, 0.07),
+                       "profil_non_pondere": _m(0.47, 0.26, 0.69), "sans_poids_negatifs": _m(0.42, 0.22, 0.65)})
+    assert "mieux que le hasard en nDCG@10" in text and "pas de façon démontrée en Hit Rate@10" in text
+    text = ev.verdict({"moteur": _m(0.9, 0.7, 1.0), "hasard": _m(0.1, 0.0, 0.3), "profil_non_pondere": _m(0.7, 0.5, 0.9),
+                       "sans_poids_negatifs": _m(0.9, 0.7, 1.0)})
+    assert "mieux que le hasard (intervalles disjoints)" in text and "+0,20 en Hit Rate@10, à confirmer" in text
+
+
+def test_candidates_for_can_collect_more_pages():
+    class PagedGB:
+        def __init__(self):
+            self.calls = []
+
+        def search(self, q, max_results=20, start=0):
+            self.calls.append((q, start))
+            return [] if start >= 80 else [Candidate(f"{q} {start}", "A", None, "x" * 200)]
+
+    books = [{"id": "1", "title": "Le Prince", "author": "Machiavel", "isbn": None, "categories": ["Politique"], "summary": None, "status": "lu", "rating": 5}]
+    gb = PagedGB()
+    run.candidates_for(books, gb)
+    assert all(start == 0 for _, start in gb.calls)  # production : une page
+    gb = PagedGB()
+    found = run.candidates_for(books, gb, pages=3)
+    queries = {q for q, _ in gb.calls}
+    assert all(sorted(st for q2, st in gb.calls if q2 == q) == [0, 40, 80] for q in queries)
+    assert len(found) == 2 * len(queries)  # 2 pages non vides par requête, arrêt à la page vide
