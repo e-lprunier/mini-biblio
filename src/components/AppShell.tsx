@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 import { Library, ScanBarcode, Sparkles, Star, UserRound, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
+import { sendRememberedInvite, useFriends } from "@/lib/friends";
 
 const TABS = [
   { href: "/", label: "Biblio", Icon: Library },
@@ -22,6 +24,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const bookId = path.startsWith("/livre/") ? decodeURIComponent(path.slice(7)) : null;
   const section = bookId ? (books.find((b) => b.id === bookId)?.status === "wishlist" ? "/wishlist" : "/") : path;
   const isActive = (href: string) => (href === "/" ? section === "/" : section.startsWith(href));
+  // Demandes d'ami reçues : pastille dorée sur l'onglet Profil.
+  const uid = mode === "cloud" ? (session?.user.id ?? null) : null;
+  const incoming = useFriends(uid).list.filter((r) => r.relation === "recue").length;
+  // Invitation ouverte avant d'avoir un compte : la demande part dès la connexion.
+  useEffect(() => {
+    if (uid) sendRememberedInvite();
+  }, [uid]);
+  const badge = (href: string) =>
+    href === "/profil" && incoming > 0 ? (
+      <span
+        className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brass px-1 text-[0.6rem] font-semibold leading-none text-wood-950"
+        aria-label={`${incoming} demande${incoming > 1 ? "s" : ""} d'ami`}
+      >
+        {incoming}
+      </span>
+    ) : null;
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-5xl flex-col">
@@ -37,9 +55,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={t.href}
                 href={t.href}
                 aria-current={isActive(t.href) ? "page" : undefined}
-                className={`px-3 py-1.5 ${isActive(t.href) ? "text-brass-light" : "text-parchment-dim hover:text-brass-light"}`}
+                className={`relative px-3 py-1.5 ${isActive(t.href) ? "text-brass-light" : "text-parchment-dim hover:text-brass-light"}`}
               >
                 {t.label}
+                {badge(t.href)}
               </Link>
             ))}
             <Link href="/ajouter" className="btn-brass ml-2 flex items-center gap-2 px-4 py-1.5 text-[0.95rem]">
@@ -90,7 +109,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     isActive(href) ? "text-brass-light" : "text-parchment-mute hover:text-parchment-dim"
                   }`}
                 >
-                  <Icon size={22} strokeWidth={1.6} />
+                  <span className="relative">
+                    <Icon size={22} strokeWidth={1.6} />
+                    {badge(href)}
+                  </span>
                   {label}
                 </Link>
               ),
