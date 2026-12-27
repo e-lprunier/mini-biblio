@@ -46,14 +46,24 @@ from .text import core_title, isbn13, last_name, normalize
 
 log = logging.getLogger("eval")
 
-N_DISTRACTORS = 99   # pool = 1 livre caché + 99 distracteurs
+N_DISTRACTORS = 99   # au plus 99 distracteurs par tirage (1 livre caché + 99)
 DRAWS = 20           # tirages de distracteurs par livre caché
+MIN_POOL = 20        # en dessous, la variante n'est pas mesurée (et le rapport le dit)
 MIN_RATING = 4
 K = 10
+# Requêtes « par sujet » (subject:) et libres : certaines requêtes libres très générales (« roman », « cuisine »)
+# ne renvoyaient aucun livre en français avec résumé ; on en prend davantage, sur plusieurs pages.
 EASY_QUERIES = ["roman", "essai politique", "histoire de france", "philosophie", "biographie", "économie", "thriller",
                 "science", "cuisine", "voyage", "roman policier", "bande dessinée", "développement personnel", "poésie",
-                "art", "sport", "jeunesse", "fantasy", "psychologie", "géopolitique"]
-EASY_POOL_VERSION = "v1"  # changer EASY_QUERIES impose de changer la version (et donc la clé de cache de la CI)
+                "art", "sport", "jeunesse", "fantasy", "psychologie", "géopolitique",
+                'subject:"Cooking"', 'subject:"Travel"', 'subject:"Sports & Recreation"', 'subject:"Art"', 'subject:"Science"',
+                'subject:"Fiction"', 'subject:"Juvenile Fiction"', 'subject:"Health & Fitness"', 'subject:"Nature"',
+                'subject:"Religion"', 'subject:"Music"', 'subject:"Gardening"', 'subject:"Comics & Graphic Novels"',
+                'subject:"Business & Economics"', 'subject:"Self-Help"', 'subject:"Science Fiction"', 'subject:"Romance"']
+EASY_PAGES = 3      # 3 pages de 40 résultats par requête
+EASY_TARGET = 150   # taille minimale visée pour que les tirages diffèrent vraiment
+EASY_POOL_VERSION = "v2"  # changer EASY_QUERIES / EASY_PAGES impose de changer la version (et la clé de cache de la CI)
+HARD_COLLECTION = {"n_favorites": 20, "n_themes": 8, "pages": 3}  # plus large qu'en production (8 favoris, 4 thèmes, 1 page)
 
 
 @dataclass
@@ -195,17 +205,24 @@ def held_out_cases(reader: list[Item], ratings: list[float | None], protocol: st
             yield held, rest
 
 
+def sample_size(pool_size: int, n_distractors: int = N_DISTRACTORS) -> int:
+    """Distracteurs par tirage : au plus 99, et au plus 3/4 du pool pour que les tirages diffèrent les uns des autres
+    (avec n = taille du pool, les 20 tirages seraient identiques)."""
+    return min(n_distractors, max(MIN_POOL, 3 * pool_size // 4), pool_size)
+
+
 def evaluate_reader(reader: list[Item], ratings: list[float | None], pool: list[Item], protocol: str,
                     scorers: dict[str, Scorer] = SCORERS, draws: int = DRAWS, n_distractors: int = N_DISTRACTORS,
-                    seed: int = 0) -> dict[str, list[list[float]]]:
-    """Rangs (livre caché × tirage) de chaque méthode. Les mêmes tirages servent à toutes les méthodes."""
+                    seed: int = 0) -> tuple[dict[str, list[list[float]]], dict]:
+    """Rangs (livre caché × tirage) de chaque méthode, et ce qui a vraiment été utilisé (taille du pool, n par tirage).
+    Les mêmes tirages servent à toutes les méthodes."""
     owned = owned_by(reader)
     pool = [d for d in pool if not owned(d)]
     out: dict[str, list[list[float]]] = {name: [] for name in scorers}
-    if len(pool) < 20:
-        log.warning("  pool trop petit (%d distracteurs) : ignoré", len(pool))
-        return out
-    n = min(n_distractors, len(pool))
+    if len(pool) < MIN_POOL:
+        log.warning("  pool trop petit (%d distracteurs, minimum %d) : variante ignorée", len(pool), MIN_POOL)
+        return out, {"pool": len(pool), "distracteurs": 0, "ignore": True}
+    n = sample_size(len(pool), n_distractors)
     for h, (held, rest) in enumerate(held_out_cases(reader, ratings, protocol)):
         rng = random.Random(f"{seed}-{protocol}-{h}")
         samples = [rng.sample(range(len(pool)), n) for _ in range(draws)]
@@ -215,7 +232,7 @@ def evaluate_reader(reader: list[Item], ratings: list[float | None], pool: list[
                 cands = [held] + [pool[i] for i in idx]
                 ranks.append(mid_rank(scorer(rest, cands, random.Random(f"{seed}-{h}-{d}"))))
             out[name].append(ranks)
-    return out
+    return out, {"pool": len(pool), "distracteurs": n, "ignore": False}
 
 
 def mmr_effect(reader: list[Item], ratings: list[float | None], pool: list[Item], draws: int = DRAWS,
@@ -224,9 +241,9 @@ def mmr_effect(reader: list[Item], ratings: list[float | None], pool: list[Item]
     Diversité du top 10 : 1 − similarité cosinus moyenne entre ses livres."""
     owned = owned_by(reader)
     pool = [d for d in pool if not owned(d)]
-    if len(pool) < 20:
+    if len(pool) < MIN_POOL:
         return {}
-    n = min(n_distractors, len(pool))
+    n = sample_size(len(pool), n_distractors)
     res: dict[str, dict[str, list[float]]] = {"lambda=0.75": {"hit": [], "div": []}, "lambda=1": {"hit": [], "div": []}}
     for h, (held, rest) in enumerate(held_out_cases(reader, ratings, "livre")):
         liked = [Liked(b.title, b.weight, b.vec) for b in rest if b.weight != 0]
@@ -249,18 +266,21 @@ def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], po
     """readers : lecteur → (livres, notes). pools : nom → fonction (lecteur → distracteurs)."""
     results: dict = {}
     mmr: dict = {}
+    used: dict = {}  # pool → protocole → [{pool, distracteurs, ignore} par lecteur] : le rapport affiche le n réel
     for pool_name, make_pool in pools.items():
         for protocol in ("livre", "auteur"):
             ranks: dict[str, list[list[float]]] = {name: [] for name in SCORERS}
             for uid, (reader, ratings) in readers.items():
                 pool = make_pool(uid)
-                for name, r in evaluate_reader(reader, ratings, pool, protocol, draws=draws).items():
+                reader_ranks, info = evaluate_reader(reader, ratings, pool, protocol, draws=draws)
+                used.setdefault(pool_name, {}).setdefault(protocol, []).append(info)
+                for name, r in reader_ranks.items():
                     ranks[name] += r
                 if protocol == "livre" and pool_name == "difficile":
                     mmr[uid[:8]] = mmr_effect(reader, ratings, pool, draws=draws)
             if ranks["moteur"]:
                 results.setdefault(pool_name, {})[protocol] = {name: summarize(np.array(r)) for name, r in ranks.items()}
-    return {"resultats": results, "mmr": mmr}
+    return {"resultats": results, "mmr": mmr, "pools": used}
 
 
 # ───────── Rapport ─────────
@@ -279,17 +299,25 @@ PROTOCOL_LABELS = {"livre": "livre caché seul", "auteur": "tous les livres de l
 def markdown(res: dict) -> str:
     """Tableaux du README, générés à partir du JSON (pas de chiffres recopiés à la main)."""
     lines = []
-    for pool_name, by_protocol in res["resultats"].items():
-        for protocol, by_scorer in by_protocol.items():
-            n = by_scorer["moteur"]["n"]
-            lines += [f"**{POOL_LABELS[pool_name].capitalize()}, {PROTOCOL_LABELS[protocol]}** (n = {n} livres cachés, "
-                      f"{res['parametres']['tirages']} tirages de {res['parametres']['distracteurs']} distracteurs)", "",
+    for pool_name, by_protocol in res.get("pools", {}).items():
+        for protocol, infos in by_protocol.items():
+            by_scorer = res["resultats"].get(pool_name, {}).get(protocol)
+            if not by_scorer:
+                size = max((i["pool"] for i in infos), default=0)
+                lines += [f"**{POOL_LABELS[pool_name].capitalize()}, {PROTOCOL_LABELS[protocol]}** : variante non mesurée — "
+                          f"seulement {size} distracteurs après exclusion des livres et auteurs du lecteur (minimum {MIN_POOL}).", ""]
+                continue
+            measured = [i for i in infos if not i["ignore"]]
+            n_used = min(i["distracteurs"] for i in measured)
+            size = min(i["pool"] for i in measured)
+            lines += [f"**{POOL_LABELS[pool_name].capitalize()}, {PROTOCOL_LABELS[protocol]}** (n = {by_scorer['moteur']['n']} livres "
+                      f"cachés ; {res['parametres']['tirages']} tirages de {n_used} distracteurs parmi {size})", "",
                       "| Méthode | Hit Rate@10 [IC 95 %] | nDCG@10 | MRR | Rang médian |", "|---|---|---|---|---|"]
             for name, m in by_scorer.items():
                 lo, hi = m["hit_rate@10_ic95"]
                 lines.append(f"| {LABELS[name]} | {_fmt(m['hit_rate@10'])} [{_fmt(lo)} – {_fmt(hi)}] | {_fmt(m['ndcg@10'])} "
                              f"| {_fmt(m['mrr'])} | {_fmt(m['median_rank']).replace(',00', '')} |")
-            lines.append("")
+            lines += ["", verdict(by_scorer), ""]
     for uid, eff in res["mmr"].items():
         if eff:
             a, b = eff["lambda=0.75"], eff["lambda=1"]
@@ -300,6 +328,26 @@ def markdown(res: dict) -> str:
                   "Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent "
                   "ma bibliothèque, pas les lecteurs en général. Régénéré par `python -m minibiblio_recos.evaluate --readme`.*"]
     return "\n".join(lines)
+
+
+def verdict(by_scorer: dict) -> str:
+    """Phrase de lecture du tableau, déduite des chiffres (et non écrite à la main)."""
+    m, flat, pos = by_scorer["moteur"], by_scorer["profil_non_pondere"], by_scorer["sans_poids_negatifs"]
+    key = ("hit_rate@10", "ndcg@10")
+    parts = []
+    if all(flat[k] >= m[k] for k in key):
+        parts.append("le profil non pondéré fait au moins aussi bien que le moteur : la pondération par la note n'apporte rien de mesurable")
+    else:
+        parts.append("la pondération par la note améliore légèrement Hit Rate et/ou nDCG par rapport au profil non pondéré")
+    if all(pos[k] >= m[k] for k in key):
+        parts.append("retirer les poids négatifs ne dégrade rien : leur effet n'est pas démontré")
+    else:
+        parts.append("les poids négatifs améliorent légèrement Hit Rate et/ou nDCG")
+    lo, hi = m["hit_rate@10_ic95"]
+    overlap = [LABELS[n].replace("**", "") for n, x in by_scorer.items() if n != "moteur" and x["hit_rate@10_ic95"][1] >= lo and x["hit_rate@10_ic95"][0] <= hi]
+    if overlap:
+        parts.append("intervalles de confiance qui se recouvrent avec : " + ", ".join(overlap))
+    return "*Lecture : " + " ; ".join(parts) + ".*"
 
 
 def update_readme(path: Path, md: str) -> None:
@@ -325,12 +373,16 @@ def easy_pool(gb, emb, cache_dir: Path) -> list[Item]:
     else:
         rows, counts = [], {}
         for q in EASY_QUERIES:
-            found = gb.search(q, 40)
-            counts[q] = len(found)
-            rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories, "isbn": c.isbn} for c in found]
+            counts[q] = 0
+            for page in range(EASY_PAGES):
+                found = gb.search(q, 40, start=40 * page)
+                counts[q] += len(found)
+                rows += [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories, "isbn": c.isbn} for c in found]
         log.info("Distracteurs faciles par requête : %s", counts)
         seen: set[str] = set()
         rows = [r for r in rows if not ((k := f"{core_title(r['title'])}|{last_name(r['author'])}") in seen or seen.add(k))]
+        if len(rows) < EASY_TARGET:
+            log.warning("Pool facile : %d livres seulement (objectif %d)", len(rows), EASY_TARGET)
         cache_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     return _embed_rows(rows, emb)
@@ -386,7 +438,7 @@ def main() -> None:
     def hard_pool(uid: str) -> list[Item]:
         if uid in hard_cache:
             return hard_cache[uid]
-        cands = candidates_for(raw[uid], gb)
+        cands = candidates_for(raw[uid], gb, **HARD_COLLECTION)
         rows = [{"title": c.title, "author": c.author, "summary": c.summary, "categories": c.categories, "isbn": c.isbn} for c in cands]
         seen: set[str] = set()
         rows = [r for r in rows if not ((k := f"{core_title(r['title'])}|{last_name(r['author'])}") in seen or seen.add(k))]
@@ -400,7 +452,7 @@ def main() -> None:
         "commit": os.environ.get("GITHUB_SHA", "local"),
         "embeddings": EMBEDDING_VERSION,
         "lecteurs": len(readers),
-        "distracteurs": N_DISTRACTORS,
+        "distracteurs_max": N_DISTRACTORS,
         "tirages": args.draws,
         "pool_facile": len(easy),
     }

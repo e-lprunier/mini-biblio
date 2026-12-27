@@ -85,9 +85,11 @@ def embed_books(sb: Supabase, emb: Embedder, books: list[dict], dry_run: bool) -
             sb.update("books", {"id": b["id"]}, {"embedding": format_vector(v), "embedding_model": EMBEDDING_VERSION})
 
 
-def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
+def candidates_for(user_books: list[dict], gb: GoogleBooks, n_favorites: int = 8, n_themes: int = 4, pages: int = 1) -> list[Candidate]:
+    """Candidats Google Books pour un lecteur. Les valeurs par défaut sont celles de la production ;
+    l'évaluation en demande davantage (plus de livres préférés, de thèmes et de pages de résultats)."""
     weighted = sorted(((book_weight(b["status"], b["rating"]), b) for b in user_books), key=lambda t: -t[0])
-    favorites = [b for w, b in weighted if w > 0][:8]
+    favorites = [b for w, b in weighted if w > 0][:n_favorites]
     queries: list[str] = []
 
     # 1) mots-clés distinctifs des résumés des livres préférés (TF-IDF calculé sur toute la bibliothèque).
@@ -108,7 +110,7 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
             for c in b["categories"] or []:
                 if normalize(c) not in VAGUE:
                     themes[c] += w
-    queries += [f'subject:"{c}"' for c, _ in themes.most_common(4)]
+    queries += [f'subject:"{c}"' for c, _ in themes.most_common(n_themes)]
 
     # 3) repli : peu de résumés et de thèmes → on part des auteurs préférés
     if len(queries) < 3:
@@ -118,7 +120,11 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks) -> list[Candidate]:
     log.info("  requêtes : %s", queries)
     found: list[Candidate] = []
     for q in dict.fromkeys(queries):
-        found += gb.search(q, 40)
+        for page in range(pages):
+            batch = gb.search(q, 40, start=40 * page)
+            found += batch
+            if not batch:
+                break
     return found
 
 

@@ -86,12 +86,13 @@ class GoogleBooks:
         self.calls = 0
         self.s = session_with_retry()
 
-    def search(self, q: str, max_results: int = 20) -> list[Candidate]:
+    def search(self, q: str, max_results: int = 20, start: int = 0) -> list[Candidate]:
         """Candidats pour une requête. Lève une exception si Google Books reste indisponible après
         les nouvelles tentatives : un échec n'est ni mis en cache ni confondu avec « aucun résultat »."""
-        if q in self.cache:
-            return self.cache[q]
-        params = {"q": q, "maxResults": max_results, "printType": "books", "langRestrict": "fr"}
+        key = q if start == 0 else f"{q}#{start}"
+        if key in self.cache:
+            return self.cache[key]
+        params = {"q": q, "maxResults": max_results, "startIndex": start, "printType": "books", "langRestrict": "fr"}
         if self.key:
             params["key"] = self.key
         self.calls += 1
@@ -104,5 +105,5 @@ class GoogleBooks:
         out = [c for c in (_from_item(i) for i in items) if c]
         for c in out:
             c.queries.add(q)
-        self.cache[q] = out
+        self.cache[key] = out
         return out
