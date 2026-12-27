@@ -117,7 +117,7 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks, n_favorites: int = 8
         authors = [b["author"].split(",")[0].strip() for b in favorites if b["author"]]
         queries += [f'inauthor:"{a}"' for a in dict.fromkeys(authors)][:4]
 
-    log.info("  requêtes : %s", queries)
+    log.info("  %d requête(s) Google Books", len(dict.fromkeys(queries)))  # pas leur texte : auteurs et thèmes du lecteur
     found: list[Candidate] = []
     for q in dict.fromkeys(queries):
         for page in range(pages):
@@ -188,8 +188,10 @@ def recommend_user(
         }
         for i, score, anchor in ranked
     ]
-    for r in rows[:5]:
-        log.info("    %.3f  %s — %s  (%s)", r["score"], r["title"], r["author"], r["reason"])
+    # Journaux publics (dépôt public) : des nombres seulement, jamais de titres, d'auteurs ni de motifs.
+    if rows:
+        scores = [r["score"] for r in rows]
+        log.info("  %d recommandation(s), score %.3f à %.3f", len(rows), min(scores), max(scores))
     if not dry_run:
         # D'abord écrire les nouvelles (upsert), ensuite seulement effacer celles de la nuit précédente :
         # si l'écriture échoue, le lecteur garde ses anciennes recommandations au lieu d'une liste vide.
@@ -230,6 +232,13 @@ def main() -> None:
         sys.exit(1)
 
 
+def describe_error(e: BaseException) -> str:
+    """Résumé d'une erreur sans son message : celui des erreurs HTTP contient l'URL appelée, donc la requête
+    Google Books (auteurs, thèmes du lecteur). Les journaux GitHub Actions d'un dépôt public sont lisibles par tous."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    return f"{type(e).__name__}" + (f" (HTTP {status})" if status else "")
+
+
 def recommend_all(
     by_user: dict[str, list[dict]], dismissed: dict[str, set[str]], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool
 ) -> tuple[int, list[str]]:
@@ -240,8 +249,9 @@ def recommend_all(
         log.info("Lecteur %s… (%d livres)", uid[:8], len(ub))
         try:
             total += recommend_user(uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now)
-        except Exception:
-            log.exception("  échec pour ce lecteur : ses recommandations précédentes sont conservées")
+        except Exception as e:
+            # Pas de log.exception : la trace complète afficherait l'URL de la requête (voir describe_error).
+            log.error("  échec pour ce lecteur (%s) : ses recommandations précédentes sont conservées", describe_error(e))
             failed.append(uid)
     return total, failed
 

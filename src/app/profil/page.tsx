@@ -8,6 +8,7 @@ import { isCloud, supabase } from "@/lib/supabase";
 import { Stats } from "@/components/Stats";
 import { Avatar } from "@/components/Avatar";
 import type { Profile } from "@/lib/types";
+import { DeleteAccount } from "./DeleteAccount";
 
 export default function ProfilePage() {
   const { books, mode, session, profile } = useLibrary();
@@ -25,9 +26,12 @@ export default function ProfilePage() {
       {mode === "cloud" && profile && <ProfileSettings key={profile.id + profile.username} profile={profile} />}
 
       {mode === "cloud" ? (
-        <button onClick={() => isCloud && supabase().auth.signOut()} className="btn-ghost mx-auto flex items-center gap-2 px-4 py-2">
-          <LogOut size={16} /> Se déconnecter
-        </button>
+        <div className="space-y-6">
+          <button onClick={() => isCloud && supabase().auth.signOut()} className="btn-ghost mx-auto flex items-center gap-2 px-4 py-2">
+            <LogOut size={16} /> Se déconnecter
+          </button>
+          <DeleteAccount />
+        </div>
       ) : (
         <p className="panel flex items-start gap-2 p-4 text-sm text-parchment-dim">
           <HardDrive size={16} className="mt-0.5 shrink-0 text-brass" />

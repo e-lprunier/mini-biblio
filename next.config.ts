@@ -5,7 +5,9 @@ const isDev = process.env.NODE_ENV === "development";
 /* Content-Security-Policy (sans nonce : les pages restent statiques).
    - img-src : seulement les sources de couvertures et d'avatars connues. Une URL d'image arbitraire
      (pixel espion sur un profil public) n'est donc jamais chargée chez les visiteurs.
-   - connect-src : notre API et le projet Supabase (REST, Auth, Realtime). */
+   - connect-src : notre API et le projet Supabase (REST, Auth, Realtime).
+   - challenges.cloudflare.com : CAPTCHA Turnstile (script + iframe) sur la connexion, l'inscription et le mot de passe oublié. */
+const TURNSTILE = "https://challenges.cloudflare.com";
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseOrigins = supabaseUrl ? (() => {
   const u = new URL(supabaseUrl);
@@ -21,11 +23,12 @@ const IMAGE_HOSTS = [
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${IMAGE_HOSTS}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${supabaseOrigins}`.trim(),
+  `connect-src 'self' ${supabaseOrigins} ${TURNSTILE}`.replace(/\s+/g, " "),
+  `frame-src ${TURNSTILE}`,
   "media-src 'self' blob:", // caméra du scanner
   "worker-src 'self' blob:",
   "manifest-src 'self'",
