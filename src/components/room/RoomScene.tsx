@@ -193,9 +193,9 @@ function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
         }} /* plateau mesuré sur la photo : x 25–73 %, y 67,6–71,3 % */
       >
         {reading.slice(0, 5).map((b, i) => {
-          const pile = i > 0;
           const color = spineColor(b.title);
-          // vu depuis ce point de vue, seules la couverture et la tranche avant sont visibles
+          // Une seule pile, à gauche de la table : la photo garde son livre ouvert et son livre rouge.
+          // Chaque livre déborde un peu de celui du dessous, avec un angle différent, comme une vraie pile.
           return (
             <button
               key={b.id}
@@ -203,13 +203,13 @@ function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
               className="book3d"
               style={{
                 width: "23%",
-                left: pile ? `${63 - (i - 1) * 1.5}%` : "9%",
-                top: pile ? `${2 + (i - 1) * 1}%` : "8%",
-                ["--z" as string]: pile ? `${(i - 1) * 8}px` : "0px", // = épaisseur : les livres se touchent
-                ["--rot" as string]: pile
-                  ? `${[0, 6, -4, 9, -2][i]}deg`
-                  : "-12deg",
-                ["--lx" as string]: pile ? "15%" : "75%", // le reflet vient du côté de la lampe
+                left: `${9 + [0, 2.5, -1.5, 3, 0.5][i]}%`,
+                top: `${8 - [0, 3, 5, 8, 10][i]}%`,
+                zIndex: i,
+                ["--z" as string]: `${i * 9}px`, // = épaisseur : les livres se touchent
+                ["--rot" as string]: `${[-12, -4, -15, -7, -10][i]}deg`,
+                ["--lx" as string]: "75%", // le reflet vient du côté de la lampe
+                ["--leather" as string]: color,
               }}
               onClick={(e) =>
                 onPick(
@@ -219,10 +219,10 @@ function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
                 )
               }
             >
-              {(!pile || i === 1) && <span className="shadow" />}
+              <span className={i === 0 ? "shadow" : "shadow on-book"} />
               <span className="front" />
               <span
-                className="cover"
+                className={b.coverUrl ? "cover has-img" : "cover"}
                 style={{
                   backgroundImage: b.coverUrl
                     ? `url("${b.coverUrl}")`
@@ -230,11 +230,7 @@ function TableBooks({ reading, onPick }: { reading: Book[]; onPick: Pick }) {
                   backgroundColor: color,
                 }}
               >
-                {!b.coverUrl && (
-                  <span className="gilt absolute inset-[10%] flex items-center justify-center border border-brass/50 overflow-hidden break-words p-0.5 text-center text-[11px] leading-none">
-                    {b.title}
-                  </span>
-                )}
+                {!b.coverUrl && <span className="title">{b.title}</span>}
               </span>
             </button>
           );

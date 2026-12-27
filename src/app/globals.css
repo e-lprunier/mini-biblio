@@ -441,7 +441,7 @@ body::before {
   pointer-events: none;
 }
 .book3d {
-  --t: 8px;                       /* épaisseur */
+  --t: 9px;                       /* épaisseur totale (plats + pages) */
   position: absolute;
   aspect-ratio: 2 / 3;
   transform-style: preserve-3d;
@@ -452,44 +452,92 @@ body::before {
 }
 .book3d:hover { transform: translateZ(calc(var(--z, 0px) + 6px)) rotateZ(var(--rot, 0deg)); }
 .book3d > * { position: absolute; backface-visibility: hidden; }
+/* Plat supérieur : cuir ou toile, assombri et réchauffé pour se fondre dans la photo */
 .book3d .cover {
   inset: 0;
   transform: translateZ(var(--t));
-  border-radius: 1px 3px 3px 1px;
+  border-radius: 2px 4px 4px 2px;
   background-size: cover;
   background-position: center;
   overflow: hidden;
+  filter: saturate(0.72) brightness(0.86) sepia(0.18) blur(0.25px); /* même grain doux que la peinture */
 }
-.book3d .cover::after { /* lumière de la lampe + usure */
+.book3d .cover.has-img { filter: saturate(0.7) brightness(0.8) sepia(0.28) blur(0.3px); }
+.book3d .cover::before { /* grain du cuir */
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(ellipse 90% 70% at var(--lx, 30%) 0%, rgba(255, 214, 150, 0.32), transparent 60%),
-    linear-gradient(180deg, transparent 55%, rgba(0, 0, 0, 0.35)),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.35), transparent 8%);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  opacity: 0.55;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .25  0 0 0 0 .15  0 0 0 .9 0'/></filter><rect width='120' height='120' filter='url(%23n)'/></svg>");
 }
-.book3d .front { /* tranche des pages, côté lecteur, entre les deux plats */
-  left: 1px;
-  right: 3px;
+.book3d .cover::after { /* lumière de la lampe, mors du dos, bords émoussés */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(ellipse 110% 85% at var(--lx, 30%) -10%, rgba(255, 205, 140, 0.38), transparent 62%),
+    linear-gradient(180deg, transparent 50%, rgba(20, 10, 0, 0.42)),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.45) 0, rgba(0, 0, 0, 0.12) 7%, rgba(255, 230, 190, 0.1) 8.5%, transparent 11%);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 225, 180, 0.22),
+    inset -1px -2px 2px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+.book3d .title {
+  position: absolute;
+  inset: 11% 12%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 2px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 10px;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  color: #d9b878;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55), 0 -0.5px 0 rgba(255, 235, 190, 0.25); /* dorure frappée dans le cuir */
+  border: 1px solid rgba(217, 184, 120, 0.45);
+  outline: 1px solid rgba(217, 184, 120, 0.25);
+  outline-offset: 2px;
+}
+/* Tranche avant : plat du dessous + bloc de pages + plat du dessus (les plats débordent un peu) */
+.book3d .front {
+  left: 0;
+  right: 2px;
   top: 100%;
   height: var(--t);
   transform-origin: 50% 0;
   transform: rotateX(90deg);
   backface-visibility: visible;
-  /* pages vieillies, dans la lumière chaude de la lampe (plus sombres vers la table) */
+  border-radius: 0 0 2px 2px;
   background:
-    linear-gradient(180deg, rgba(255, 220, 160, 0.12), rgba(40, 25, 10, 0.45)),
-    repeating-linear-gradient(180deg, #d9c9a2 0 1px, #b5a37c 1px 2px);
-  box-shadow: inset 0 0 3px rgba(60, 40, 15, 0.7);
+    linear-gradient(180deg, var(--leather) 0 2px, transparent 2px calc(100% - 2px), var(--leather) calc(100% - 2px)),
+    linear-gradient(180deg, rgba(255, 210, 150, 0.1), rgba(30, 18, 6, 0.55)),
+    repeating-linear-gradient(180deg, #c9b58c 0 1px, #a8946c 1px 2px);
+  filter: saturate(0.75) brightness(0.82) blur(0.2px);
+  box-shadow: inset 2px 0 2px rgba(40, 25, 10, 0.6), inset -2px 0 2px rgba(40, 25, 10, 0.6);
 }
-.book3d .shadow { /* ombre portée sur le bois */
-  inset: 6% -4% -10% 4%;
-  background: rgba(0, 0, 0, 0.7);
-  filter: blur(6px);
+/* Ombres : une ombre de contact serrée sous le livre, et une ombre douce portée à l'opposé de la lampe */
+.book3d .shadow {
+  inset: 2% -1% -3% 1%;
+  background: rgba(10, 5, 0, 0.75);
+  filter: blur(2px);
   transform: translateZ(-1px);
-  border-radius: 6px;
+  border-radius: 4px;
+}
+.book3d .shadow.on-book { background: rgba(10, 5, 0, 0.55); filter: blur(3px); } /* ombre sur le livre du dessous */
+.book3d .shadow.on-book::after { display: none; }
+.book3d .shadow::after {
+  content: "";
+  position: absolute;
+  inset: 4% -10% -16% 6%;
+  background: rgba(15, 8, 0, 0.5);
+  filter: blur(9px);
+  border-radius: 12px;
 }
 
 /* Gros plan sur une bibliothèque */
