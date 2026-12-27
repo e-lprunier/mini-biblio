@@ -63,18 +63,19 @@ export default function Confidentialite() {
         <li><strong>Supabase</strong> (base de données et connexion), hébergé dans l&apos;Union européenne (Paris).</li>
         <li><strong>Vercel</strong> (hébergement du site et mesure d&apos;audience agrégée, sans cookie).</li>
         <li><strong>Cloudflare Turnstile</strong> (vérification anti-robot) sur les formulaires de connexion, d&apos;inscription et de mot de passe oublié : Cloudflare analyse des signaux techniques du navigateur pour distinguer un humain d&apos;un robot, sans cookie publicitaire.</li>
+        <li><strong>Resend</strong> (envoi des e-mails) : quand vous créez un compte ou demandez un nouveau mot de passe, votre adresse e-mail et le lien à usage unique lui sont transmis pour vous envoyer le message. Aucun e-mail publicitaire n&apos;est envoyé.</li>
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
         <li><strong>Anthropic (Claude)</strong>, seulement si vous ajoutez un livre par photo : la photo, réduite, lui est envoyée pour lire le titre, l&apos;auteur et l&apos;ISBN. Mini-biblio ne l&apos;enregistre pas ; Anthropic la traite selon sa <a href="https://www.anthropic.com/legal/privacy" className="text-brass underline underline-offset-4">politique de confidentialité</a>.</li>
         <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
-        <li><strong>GitHub :</strong> le calcul des recommandations tourne chaque nuit sur les serveurs de GitHub Actions. Il lit les titres, auteurs, thèmes et résumés de vos livres, ainsi que vos statuts et vos notes, pour calculer vos suggestions ; rien n&apos;y est conservé après le calcul et les journaux n&apos;affichent ni titre ni adresse.</li>
+        <li><strong>GitHub :</strong> le calcul des recommandations tourne chaque nuit sur les serveurs de GitHub Actions. Il lit les titres, auteurs, thèmes et résumés de vos livres, ainsi que vos statuts et vos notes, pour calculer vos suggestions ; rien n&apos;y est conservé après le calcul et les journaux n&apos;affichent ni titre ni adresse. GitHub conserve aussi la sauvegarde de la base, faite chaque nuit : elle est chiffrée avant d&apos;être envoyée, ne peut être ouverte qu&apos;avec une clé gardée hors ligne par l&apos;éditeur, et chaque sauvegarde est effacée au bout de 30 jours.</li>
       </ul>
 
       <h2>Conservation et suppression</h2>
       <p>
         Vos données sont conservées tant que votre compte existe. Vous pouvez supprimer vos livres à tout moment dans
         l&apos;application. Pour supprimer votre compte, utilisez « Supprimer mon compte » en bas de la page Profil :
-        votre compte, votre profil, vos livres, vos citations, vos prêts, vos recommandations, vos amitiés et votre fil d&apos;activité sont effacés immédiatement. Une copie peut subsister
-        quelques jours dans les sauvegardes automatiques de l&apos;hébergeur, le temps qu&apos;elles soient remplacées. Si vous ne pouvez plus vous
+        votre compte, votre profil, vos livres, vos citations, vos prêts, vos recommandations, vos amitiés et votre fil d&apos;activité sont effacés immédiatement. Une copie chiffrée peut subsister
+        jusqu&apos;à 30 jours dans les sauvegardes, le temps qu&apos;elles soient effacées ; elles ne servent qu&apos;à reconstruire le service après un incident. Si vous ne pouvez plus vous
         connecter, écrivez à{" "}
         <a href={`mailto:${CONTACT}`} className="text-brass-light underline underline-offset-4">{CONTACT}</a> :
         la suppression est faite sous 30 jours.
