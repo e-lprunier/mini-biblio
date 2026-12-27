@@ -39,7 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 aria-current={isActive(t.href) ? "page" : undefined}
                 className={`px-3 py-1.5 ${isActive(t.href) ? "text-brass-light" : "text-parchment-dim hover:text-brass-light"}`}
               >
-                {t.label === "Biblio" ? "Bibliothèque" : t.label}
+                {t.label}
               </Link>
             ))}
             <Link href="/ajouter" className="btn-brass ml-2 flex items-center gap-2 px-4 py-1.5 text-[0.95rem]">
@@ -58,7 +58,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {error && (
         <div
           role="alert"
-          className="panel border-leather fixed inset-x-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-50 mx-auto flex max-w-md items-start gap-3 p-3 text-sm text-leather-light"
+          className="panel border-leather fixed inset-x-4 top-[calc(env(safe-area-inset-top)+0.75rem)] z-50 mx-auto flex max-w-md items-start gap-3 p-3 text-sm text-alert"
         >
           <p className="flex-1">{error}</p>
           <button onClick={dismissError} aria-label="Fermer le message" className="-m-2 p-2 text-parchment-mute">

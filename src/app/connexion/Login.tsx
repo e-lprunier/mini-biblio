@@ -65,7 +65,7 @@ export function Login() {
 
   const fieldError = (f: AuthMessage["field"]) =>
     error?.field === f ? (
-      <p id={`err-${f}`} role="alert" className="mt-1 px-1 text-sm text-leather-light">
+      <p id={`err-${f}`} role="alert" className="mt-1 px-1 text-sm text-alert">
         {error.text}
       </p>
     ) : null;
@@ -74,6 +74,7 @@ export function Login() {
     <div className="rise mx-auto max-w-sm py-12">
       <h1 className="gilt text-center text-5xl">Ex libris</h1>
       <p className="mt-3 text-center italic text-parchment-dim">Ta bibliothèque, dans ta poche.</p>
+      <p className="mt-2 text-center text-parchment-mute">Range tes livres, note-les, reçois des idées de lecture.</p>
       <p className="fleuron my-5 text-lg">❦</p>
       <div className="panel space-y-4 p-5">
         {mode !== "reset" && (
@@ -139,7 +140,7 @@ export function Login() {
               <Turnstile onToken={setCaptcha} onError={() => setCaptchaDown(true)} resetKey={resetKey} />
               {fieldError("captcha")}
               {captchaDown && !captcha && (
-                <p role="alert" className="mt-1 px-1 text-sm text-leather-light">
+                <p role="alert" className="mt-1 px-1 text-sm text-alert">
                   La vérification anti-robot ne se charge pas. Désactive un éventuel bloqueur de contenu, puis recharge la page.
                 </p>
               )}

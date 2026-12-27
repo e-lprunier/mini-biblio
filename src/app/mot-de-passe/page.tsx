@@ -96,7 +96,7 @@ function NewPassword() {
             autoComplete="new-password"
           />
           {error ? (
-            <p id="err-password" role="alert" className="mt-1 px-1 text-sm text-leather-light">{error.text}</p>
+            <p id="err-password" role="alert" className="mt-1 px-1 text-sm text-alert">{error.text}</p>
           ) : (
             <p id="pwd-rule" className="mt-1 px-1 text-sm text-parchment-mute">8 caractères minimum.</p>
           )}

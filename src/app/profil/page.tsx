@@ -146,7 +146,7 @@ function ProfileSettings({ profile }: { profile: Profile }) {
         </label>
         <div className="flex items-center gap-3">
           <button onClick={save} disabled={!dirty} className="btn-brass px-5 py-2 disabled:opacity-40">Enregistrer</button>
-          {msg && <span className={`text-sm ${msg.ok ? "text-brass-light" : "text-leather-light"}`}>{msg.text}</span>}
+          {msg && <span className={`text-sm ${msg.ok ? "text-brass-light" : "text-alert"}`}>{msg.text}</span>}
         </div>
       </section>
     </div>
