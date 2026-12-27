@@ -1,0 +1,47 @@
+name: Sauvegarde de la base (chiffrée)
+
+on:
+  schedule:
+    - cron: "47 1 * * *" # chaque nuit, 2h47 heure de Paris (hiver), avant le calcul des recommandations
+  workflow_dispatch:      # lancement manuel depuis l'onglet Actions
+
+# Le job ne fait que lire le dépôt ; l'artefact est envoyé avec le jeton du job.
+permissions:
+  contents: read
+
+concurrency:
+  group: sauvegarde
+  cancel-in-progress: false
+
+jobs:
+  sauvegarde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions épinglées par commit (le tag en commentaire) : un tag peut être déplacé, pas un SHA.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.8.0
+
+      # Les secrets ne sont donnés qu'à cette étape. Le dépôt est public : le fichier est chiffré avec la clé
+      # publique AVANT de quitter le runner, et le script refuse de produire quoi que ce soit sans elle.
+      - name: Sauvegarder et chiffrer
+        id: dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_GPG_PUBLIC_KEY: ${{ secrets.BACKUP_GPG_PUBLIC_KEY }}
+        run: |
+          name="mini-biblio-$(date -u +%Y-%m-%d)"
+          bash scripts/sauvegarde.sh "$RUNNER_TEMP/$name.tar.gz.gpg"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # Un artefact par nuit, gardé 30 jours : les 30 dernières sauvegardes. Seul le fichier .gpg est envoyé.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.dump.outputs.name }}
+          path: ${{ runner.temp }}/${{ steps.dump.outputs.name }}.tar.gz.gpg
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0 # déjà compressé et chiffré
