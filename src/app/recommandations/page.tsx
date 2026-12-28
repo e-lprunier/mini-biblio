@@ -12,11 +12,36 @@ import { spineColor } from "@/components/Shelf";
 import { EmptyState } from "@/components/EmptyState";
 import { buyLinks } from "@/lib/links";
 import { Immersive } from "@/lib/useImmersive";
+import { interleave, parisDay, sameAuthorAfter, shiftDay, tiredKeys, tiredLast, type RecEvent, type Refusal } from "@/lib/recoSignals";
+import { logRec, type RecEventKind } from "@/lib/recLog";
 
 const LOCAL_DISMISSED = "mini-biblio:recos-ecartees";
 const CACHE = "mini-biblio:recos-cache";
 
 type Seeds = { authors: string[]; themes: string[]; hasLikes: boolean };
+/** Un livre écarté, avec ce qu'on en sait (les anciens n'ont que la clé). */
+type Dismissed = Refusal & { key: string };
+
+/** Retire des livres du cache de la session : sans cela, un livre écarté revenait au rechargement de la page. */
+function dropFromCache(keys: Set<string>) {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(CACHE) ?? "null");
+    if (!cached?.recs) return;
+    sessionStorage.setItem(CACHE, JSON.stringify({ ...cached, recs: cached.recs.filter((r: Recommendation) => !keys.has(r.key)) }));
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+/** Ce qu'on garde d'un livre écarté : de quoi affaiblir son auteur ou son thème ensuite. */
+const refusalOf = (r: Recommendation) => ({
+  rec_key: r.key,
+  title: r.title.slice(0, 500),
+  author: r.author.slice(0, 300) || null,
+  categories: r.categories.slice(0, 20).map((c) => c.slice(0, 100)),
+  source: r.source,
+  seed: r.seed?.slice(0, 300) ?? null,
+});
 
 export default function RecommendationsPage() {
   const { books, ready, addOrAttach, notify, session, reportError } = useLibrary();
@@ -26,24 +51,44 @@ export default function RecommendationsPage() {
   const [seeds, setSeeds] = useState<Seeds | null>(null);
   const [loading, setLoading] = useState(false);
   const [added, setAdded] = useState<Set<string>>(new Set());
+  const [tired, setTired] = useState<Set<string>>(new Set());
+  const logging = isCloud && !!session; // le journal n'existe que dans le compte en ligne
+  const log = useCallback(
+    (r: Recommendation, event: RecEventKind, extra: { position?: number; duration_ms?: number } = {}) => {
+      if (logging) logRec({ rec_key: r.key, source: r.source, event, ...extra });
+    },
+    [logging],
+  );
 
-  // Empreinte de la bibliothèque : on recalcule seulement si elle a changé (notes, statuts, ajouts)
+  // Empreinte de la bibliothèque et du jour : on recalcule si elle a changé (notes, statuts, ajouts) ou le lendemain
   const fingerprint = useMemo(
-    () => books.map((b) => `${b.id}:${b.status}:${b.rating ?? ""}`).sort().join(","),
+    () => `${parisDay()}|${books.map((b) => `${b.id}:${b.status}:${b.rating ?? ""}`).sort().join(",")}`,
     [books],
   );
 
-  const loadDismissed = useCallback(async (): Promise<string[]> => {
+  const loadDismissed = useCallback(async (): Promise<Dismissed[]> => {
     if (isCloud && session) {
-      const { data, error } = await supabase().from("rec_dismissed").select("rec_key");
+      const full = await supabase().from("rec_dismissed").select("rec_key, author, categories, source, seed");
+      // Base pas encore migrée (0013) : la clé seule suffit à masquer.
+      const { data, error } = full.error ? await supabase().from("rec_dismissed").select("rec_key") : full;
       if (error) throw error; // sans cette liste, des livres écartés réapparaîtraient : on n'affiche rien de faux
-      return (data ?? []).map((r: { rec_key: string }) => r.rec_key);
+      return (data ?? []).map((r: Record<string, unknown>) => ({ ...(r as Refusal), key: r.rec_key as string }));
     }
     try {
-      return JSON.parse(localStorage.getItem(LOCAL_DISMISSED) ?? "[]");
+      const raw: unknown[] = JSON.parse(localStorage.getItem(LOCAL_DISMISSED) ?? "[]");
+      // Anciennes entrées : la clé seule ; nouvelles : la clé et ce qu'on sait du livre.
+      return raw.map((x) => (typeof x === "string" ? { key: x } : (x as Dismissed))).filter((x) => typeof x?.key === "string");
     } catch {
       return [];
     }
+  }, [session]);
+
+  /** Livres montrés plusieurs jours sans réaction : ils passent en fin de liste. */
+  const loadTired = useCallback(async (): Promise<string[]> => {
+    if (!isCloud || !session) return [];
+    const today = parisDay();
+    const { data, error } = await supabase().from("rec_events").select("rec_key, event, day").gte("day", shiftDay(today, -21)).limit(5000);
+    return error ? [] : tiredKeys((data ?? []) as RecEvent[], today);
   }, [session]);
 
   const load = useCallback(
@@ -67,13 +112,16 @@ export default function RecommendationsPage() {
       setLoading(true);
       let r: { recs?: Recommendation[]; seeds?: Seeds } | null = null;
       try {
-        const dismissed = await loadDismissed();
+        const [dismissed, tiredNow] = await Promise.all([loadDismissed(), loadTired()]);
+        setTired(new Set(tiredNow));
         const res = await apiFetch("/api/recommandations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             books: books.map(({ title, author, isbn, categories, status, rating }) => ({ title, author, isbn, categories, status, rating })),
-            dismissed,
+            dismissed: dismissed.map((d) => d.key),
+            refused: dismissed.filter((d) => d.author || d.categories?.length || d.seed).map(({ author, categories, source, seed }) => ({ author, categories, source, seed })),
+            tired: tiredNow,
           }),
           signal: ctrl.signal,
         });
@@ -97,7 +145,7 @@ export default function RecommendationsPage() {
         /* stockage indisponible */
       }
     },
-    [books, fingerprint, loadDismissed],
+    [books, fingerprint, loadDismissed, loadTired],
   );
 
   useEffect(() => () => inflight.current?.abort(), []);
@@ -140,13 +188,22 @@ export default function RecommendationsPage() {
     if (ready && books.length) queueMicrotask(() => load());
   }, [ready, books.length, load]);
 
-  async function dismiss(r: Recommendation) {
+  async function dismiss(r: Recommendation, feed: Recommendation[]) {
     const before = { recs, similar };
-    setRecs((xs) => xs?.filter((x) => x.key !== r.key) ?? null);
-    setSimilar((xs) => xs.filter((x) => x.key !== r.key));
+    // Les cartes suivantes du même auteur partent aussi tout de suite (elles ne seront pas écartées pour autant).
+    const gone = new Set([r.key, ...sameAuthorAfter(feed, r)]);
+    setRecs((xs) => xs?.filter((x) => !gone.has(x.key)) ?? null);
+    setSimilar((xs) => xs.filter((x) => !gone.has(x.key)));
     if (isCloud && session) {
-      const { error } = await supabase().from("rec_dismissed").upsert({ rec_key: r.key });
-      if (error) {
+      const details = refusalOf(r);
+      let { error } = await supabase().from("rec_dismissed").upsert(details);
+      // Base pas encore migrée (0013) : on enregistre au moins la clé.
+      if (error) ({ error } = await supabase().from("rec_dismissed").upsert({ rec_key: r.key }));
+      if (!error) {
+        dropFromCache(gone);
+        log(r, "ecartee", { position: Math.max(0, feed.findIndex((x) => x.key === r.key)) });
+        if (gone.size > 1) notify(`Compris : ${gone.size - 1} autre${gone.size > 2 ? "s" : ""} livre${gone.size > 2 ? "s" : ""} de ${r.author.split(",")[0]} retiré${gone.size > 2 ? "s" : ""}.`);
+      } else {
         // Pas enregistré : on remet la suggestion plutôt que de faire croire qu'elle est écartée.
         setRecs(before.recs);
         setSimilar(before.similar);
@@ -155,7 +212,9 @@ export default function RecommendationsPage() {
     } else {
       try {
         const cur = JSON.parse(localStorage.getItem(LOCAL_DISMISSED) ?? "[]");
-        localStorage.setItem(LOCAL_DISMISSED, JSON.stringify([...cur, r.key]));
+        const { rec_key, ...rest } = refusalOf(r);
+        localStorage.setItem(LOCAL_DISMISSED, JSON.stringify([...cur, { key: rec_key, ...rest }]));
+        dropFromCache(gone);
       } catch {
         /* stockage indisponible */
       }
@@ -177,7 +236,10 @@ export default function RecommendationsPage() {
           return next;
         });
         notify(`Tu as peut-être déjà ce livre : « ${placed.book.title} ». Ajoute-le depuis « Ajouter » si c'en est un autre.`);
-      } else if (placed.kind === "attached") notify(`« ${placed.book.title} » est déjà dans ta bibliothèque.`);
+      } else {
+        log(r, "wishlist");
+        if (placed.kind === "attached") notify(`« ${placed.book.title} » est déjà dans ta bibliothèque.`);
+      }
     } catch (e) {
       setAdded((s) => {
         const next = new Set(s);
@@ -197,8 +259,9 @@ export default function RecommendationsPage() {
       </Intro>
     );
 
-  // Le flux : d'abord les « lectures proches » (similarité), puis auteurs / thèmes
-  const feed = [...similar.filter((r) => !(recs ?? []).some((v) => v.key === r.key)), ...(recs ?? [])];
+  // Un seul flux : « lectures proches » (similarité) et auteurs / thèmes, mêlés tour à tour ;
+  // les livres montrés plusieurs jours sans réaction passent à la fin.
+  const feed = tiredLast(interleave(similar, recs ?? []), tired);
 
   return (
     <div className="fixed inset-0 z-10 sm:top-[4.4rem]">
@@ -235,7 +298,10 @@ export default function RecommendationsPage() {
                 first={i === 0}
                 added={added.has(r.key)}
                 onAdd={() => toWishlist(r)}
-                onDismiss={() => dismiss(r)}
+                onDismiss={() => dismiss(r, feed)}
+                onShown={() => log(r, "affichee", { position: i })}
+                onOpen={() => log(r, "ouverte", { position: i })}
+                onDwell={(ms) => log(r, "duree", { position: i, duration_ms: Math.min(ms, 600000) })}
               />
             ))}
             <section className="flex h-full snap-start flex-col items-center justify-center gap-4 px-8 text-center">
@@ -263,20 +329,69 @@ function FeedCard({
   added,
   onAdd,
   onDismiss,
+  onShown,
+  onOpen,
+  onDwell,
 }: {
   r: Recommendation;
   first: boolean;
   added: boolean;
   onAdd: () => void;
   onDismiss: () => void;
+  onShown: () => void;
+  onOpen: () => void;
+  onDwell: (ms: number) => void;
 }) {
   const [flipped, setFlipped] = useState(false);
   const [hint, setHint] = useState(first);
   const hasCover = r.coverUrl && !r.coverUrl.includes("default=false");
   const buy = buyLinks(r).online[0];
+  const ref = useRef<HTMLElement>(null);
+  const opened = useRef(false);
+  const cb = useRef({ onShown, onDwell });
+  useEffect(() => {
+    cb.current = { onShown, onDwell };
+  });
+  const open = () => {
+    if (opened.current) return;
+    opened.current = true;
+    onOpen();
+  };
+
+  // Carte à l'écran (aux deux tiers au moins) : « affichée » une fois, puis le temps passé dessus.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    let shown = false;
+    let since: number | null = null;
+    const stop = () => {
+      if (since !== null && performance.now() - since >= 1000) cb.current.onDwell(Math.round(performance.now() - since));
+      since = null;
+    };
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          if (!shown) {
+            shown = true;
+            cb.current.onShown();
+          }
+          since ??= performance.now();
+        } else stop();
+      },
+      { threshold: 0.66 },
+    );
+    io.observe(el);
+    const hide = () => document.visibilityState === "hidden" && stop();
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      stop();
+      io.disconnect();
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, []);
 
   return (
-    <section className="relative flex h-full snap-start snap-always items-center justify-center overflow-hidden" onTouchStart={() => hint && setHint(false)}>
+    <section ref={ref} className="relative flex h-full snap-start snap-always items-center justify-center overflow-hidden" onTouchStart={() => hint && setHint(false)}>
       {/* Fond : la couverture floutée, ou la couleur de reliure */}
       <div className="absolute inset-0" style={{ background: `radial-gradient(circle at 50% 35%, ${spineColor(r.title)}cc, #140d08 75%)` }} />
       {hasCover && (
@@ -288,6 +403,7 @@ function FeedCard({
       {/* Couverture / résumé */}
       <button
         onClick={() => {
+          if (!flipped) open();
           setFlipped((f) => !f);
           setHint(false);
         }}
@@ -318,7 +434,7 @@ function FeedCard({
         <Action label="Pas pour moi" onClick={onDismiss}>
           <X size={26} />
         </Action>
-        <a href={buy.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-1 text-[0.65rem] smallcaps text-parchment-dim">
+        <a href={buy.url} target="_blank" rel="noopener noreferrer" onClick={open} className="flex flex-col items-center gap-1 text-[0.65rem] smallcaps text-parchment-dim">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/35 text-parchment ring-1 ring-brass/30 backdrop-blur">
             <ShoppingBag size={22} />
           </span>

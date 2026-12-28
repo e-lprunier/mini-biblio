@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { recommend, seedsSummary, type SeedBook } from "@/lib/recommend";
 import { guard } from "@/lib/apiGuard";
 import { STATUSES, type Status } from "@/lib/types";
+import { parisDay, type Refusal } from "@/lib/recoSignals";
 
 const STATUS_IDS = new Set<string>(STATUSES.map((s) => s.id));
 const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
@@ -24,7 +25,20 @@ function toSeed(raw: unknown): SeedBook | null {
   };
 }
 
-/** POST /api/recommandations  { books: SeedBook[], dismissed: string[] }
+/** Un refus : seulement des champs connus, bornés. */
+function toRefusal(raw: unknown): Refusal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const out: Refusal = {
+    author: str(r.author, 300) || null,
+    categories: Array.isArray(r.categories) ? r.categories.slice(0, 20).map((c) => str(c, 100)).filter(Boolean) : null,
+    source: r.source === "auteur" || r.source === "theme" || r.source === "similarite" ? r.source : null,
+    seed: str(r.seed, 300) || null,
+  };
+  return out.author || out.categories?.length || out.seed ? out : null;
+}
+
+/** POST /api/recommandations  { books: SeedBook[], dismissed: string[], refused?: Refusal[], tired?: string[] }
     Le navigateur envoie sa bibliothèque (il l'a déjà) : pas besoin d'accès à la base ici. */
 export async function POST(req: NextRequest) {
   // Jusqu'à 10 appels Google Books par requête (mis en cache 24 h côté serveur quand les goûts ne changent pas).
@@ -38,11 +52,14 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "JSON invalide" }, { status: 400 });
   }
-  const { books: rawBooks, dismissed: rawDismissed } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const { books: rawBooks, dismissed: rawDismissed, refused: rawRefused, tired: rawTired } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const books = (Array.isArray(rawBooks) ? rawBooks.slice(0, 500) : []).map(toSeed).filter((b): b is SeedBook => !!b);
   const dismissed = (Array.isArray(rawDismissed) ? rawDismissed.slice(0, 2000) : [])
     .filter((d): d is string => typeof d === "string")
     .map((d) => d.slice(0, 200));
-  const recs = await recommend(books, dismissed);
-  return NextResponse.json({ recs, seeds: seedsSummary(books) });
+  const refused = (Array.isArray(rawRefused) ? rawRefused.slice(0, 2000) : []).map(toRefusal).filter((r): r is Refusal => !!r);
+  const tired = (Array.isArray(rawTired) ? rawTired.slice(0, 2000) : []).filter((d): d is string => typeof d === "string").map((d) => d.slice(0, 200));
+  const signals = { refused, tired, day: parisDay() };
+  const recs = await recommend(books, dismissed, 40, signals);
+  return NextResponse.json({ recs, seeds: seedsSummary(books, signals) });
 }

@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0012), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0013), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -398,6 +398,39 @@ test("fusion de doublons : citations et prêts passent sur la fiche gardée, les
   assert.deepEqual(loans.map((l) => [l.borrower, l.en_cours]), [["Paul", true], ["Zoé", false]]); // un seul prêt en cours
 });
 
+test("la migration 0013 est rejouable", async () => {
+  await db.exec(load("0013_ecoute_recos.sql"));
+});
+
+test("recos écartées : le livre écarté garde ses détails, sans toucher aux autres colonnes", async () => {
+  await as("alice", "insert into public.rec_dismissed (rec_key, title, author, categories, source, seed) values ('9782070000001', 'Un livre', 'Un Auteur', array['Thème'], 'auteur', 'Un Auteur')");
+  // une ancienne recommandation écartée (clé seule) reste valable
+  await as("alice", "insert into public.rec_dismissed (rec_key) values ('ancienne|cle')");
+  assert.deepEqual((await as("alice", "select rec_key, source from public.rec_dismissed where rec_key in ('9782070000001', 'ancienne|cle') order by rec_key")).map((r) => [r.rec_key, r.source]), [
+    ["9782070000001", "auteur"],
+    ["ancienne|cle", null],
+  ]);
+  await assert.rejects(as("alice", "insert into public.rec_dismissed (rec_key, source) values ('x', 'inconnue')"));
+  await assert.rejects(as("alice", "insert into public.rec_dismissed (rec_key, user_id) values ('y', $1)", [ids.bob]));
+  assert.equal((await as("bob", "select count(*)::int n from public.rec_dismissed"))[0].n, 0);
+});
+
+test("journal des recos : chacun n'écrit et ne lit que ses réactions, en ajout seul", async () => {
+  await as("alice", "insert into public.rec_events (rec_key, source, event, position) values ('k1', 'theme', 'affichee', 0), ('k1', 'theme', 'ouverte', 0)");
+  await as("alice", "insert into public.rec_events (rec_key, event, duration_ms) values ('k1', 'duree', 4200)");
+  assert.equal((await as("alice", "select count(*)::int n from public.rec_events"))[0].n, 3);
+  assert.equal((await as("bob", "select count(*)::int n from public.rec_events"))[0].n, 0);
+  // pas au nom d'un autre, pas de visiteur, pas de modification ni de suppression, valeurs bornées
+  await assert.rejects(as("bob", "insert into public.rec_events (user_id, rec_key, event) values ($1, 'k', 'affichee')", [ids.alice]));
+  await assert.rejects(as(null, "insert into public.rec_events (rec_key, event) values ('k', 'affichee')"));
+  await assert.rejects(as(null, "select * from public.rec_events"));
+  await assert.rejects(as("alice", "update public.rec_events set event = 'wishlist'"));
+  await assert.rejects(as("alice", "delete from public.rec_events"));
+  await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event) values ('k', 'clic')"));
+  await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event) values ('k', 'duree')"));
+  await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event, day) values ('k', 'affichee', '2000-01-01')"));
+});
+
 test("suppression de compte : amitiés, fil et événements effacés", async () => {
   await as("dan", "select public.delete_my_account()");
   for (const t of ["friendships", "activity", "notification_events", "blocks", "friend_declines"]) {
@@ -406,4 +439,10 @@ test("suppression de compte : amitiés, fil et événements effacés", async () 
     const [{ n }] = await admin(`select count(*)::int n from public.${t} where $1 in (${col}, ${other})`, [ids.dan]);
     assert.equal(n, 0, t);
   }
+});
+
+test("suppression de compte : le journal des recos part avec le compte", async () => {
+  await as("eve", "insert into public.rec_events (rec_key, event) values ('k', 'affichee')");
+  await as("eve", "select public.delete_my_account()");
+  assert.equal((await admin("select count(*)::int n from public.rec_events where user_id = $1", [ids.eve]))[0].n, 0);
 });

@@ -80,4 +80,6 @@ export interface Recommendation extends BookCandidate, WithLanguage {
   score: number;
   reason: string;
   source: "auteur" | "theme" | "similarite";
+  /** L'auteur ou le thème qui a fait trouver ce livre (pour qu'un refus l'affaiblisse). */
+  seed?: string;
 }
