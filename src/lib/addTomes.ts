@@ -1,6 +1,6 @@
 import { ApiRefused } from "./apiFetch";
-import { findMatch, normalize } from "./normalize";
-import { pickNext, placeholderTitle, type Saga } from "./series";
+import { findMatch, normalize, sameAuthor } from "./normalize";
+import { pickNext, placeholderTitle, tomeNumbers, volumeFor, type Saga } from "./series";
 import type { Book, BookCandidate, SagaHit } from "./types";
 
 /** Au plus 100 tomes par ajout. */
@@ -37,6 +37,56 @@ export function assignTomes<T extends SagaHit>(hits: T[], saga: Pick<Saga, "key"
   }
   return out;
 }
+
+/** Une ligne de la liste « Ajouter les tomes » : un tome (ou un volume double, « Tomes 3 & 4 »). */
+export type TomeRow = {
+  /** Premier numéro couvert ; `numbers` les contient tous. */
+  n: number;
+  numbers: number[];
+  /** Édition trouvée dans les catalogues ; null : rien trouvé, on cherchera encore tome par tome à l'ajout. */
+  hit: SagaHit | null;
+  /** Déjà dans la bibliothèque. `inSaga` : déjà rangé dans cette saga (rien à faire). Sinon la fiche sera rangée dans la saga. */
+  mine: Book | null;
+  inSaga: boolean;
+  /** Peut-être déjà dans la bibliothèque (titre proche) : on demande « C'est ce livre ? ». */
+  doubt: Book | null;
+};
+
+/** Liste des tomes de la saga, du tome 1 à `upTo` (au moins jusqu'au plus grand numéro trouvé, au plus MAX_TOMES),
+ *  avec pour chacun l'édition trouvée et ce que la bibliothèque en a déjà. */
+export function tomeRows(hits: SagaHit[], saga: Pick<Saga, "key" | "author" | "tomes" | "last">, books: Book[], upTo?: number): TomeRow[] {
+  const same = hits.filter((h) => !h.author || sameAuthorOrEmpty(h.author, saga.author));
+  const foundMax = Math.max(0, ...same.map((h) => volumeFor(h, saga.key) ?? 0).filter((n) => n <= 999));
+  const last = Math.min(MAX_TOMES, Math.max(upTo ?? 0, Math.floor(saga.last) + 1, foundMax));
+  const owned = new Map<number, { book: Book; numbers: number[] }>();
+  for (const t of saga.tomes) {
+    const numbers = tomeNumbers(t.book.title, t.index);
+    for (const n of numbers) if (!owned.has(n)) owned.set(n, { book: t.book, numbers });
+  }
+  const rows: TomeRow[] = [];
+  const taken = new Set<string>();
+  const covered = new Set<number>();
+  for (let n = 1; n <= last; n++) {
+    if (covered.has(n)) continue;
+    const own = owned.get(n);
+    if (own) {
+      const numbers = own.numbers.filter((x) => x >= n);
+      numbers.forEach((x) => covered.add(x));
+      rows.push({ n, numbers, hit: null, mine: own.book, inSaga: true, doubt: null });
+      continue;
+    }
+    const pick = pickNext(same, saga, n, (h) => taken.has(h.isbn ?? normalize(h.title)));
+    const hit = pick?.sure ? pick.book : null;
+    if (hit) taken.add(hit.isbn ?? normalize(hit.title));
+    const numbers = hit ? tomeNumbers(hit.title, n).filter((x) => x === n || (!owned.has(x) && x <= last)) : [n];
+    numbers.forEach((x) => covered.add(x));
+    const m = hit ? findMatch(hit, books) : null;
+    rows.push({ n, numbers, hit, mine: m && m.kind !== "maybe" ? m.book : null, inSaga: false, doubt: m?.kind === "maybe" ? m.book : null });
+  }
+  return rows;
+}
+
+const sameAuthorOrEmpty = (a: string, b: string) => !a || !b || sameAuthor(a, b);
 
 export type TomesProgress = {
   total: number;

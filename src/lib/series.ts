@@ -1,6 +1,8 @@
 /** Sagas : détection dans les titres, regroupement des tomes, tome suivant. */
 import type { Book } from "./types";
-import { normalize } from "./normalize";
+import { normalize, sagaKey, sameAuthor, volumeNumbers } from "./normalize";
+
+export { sameAuthor };
 
 export type SeriesInfo = { name: string; index: number };
 
@@ -38,6 +40,9 @@ export function parseSeries(title: string): SeriesInfo | null {
   // « Astérix T3 », « Blacksad T.2 »
   m = t.match(/^(.+?)\s+T\.?\s?(\d{1,3})(?=$|[\s,;:.)\-–—])/u);
   if (m) return valid(m[1], Number(m[2]));
+  // « Dune 2/6 » (tome 2 sur 6)
+  m = t.match(/^(.+?)\s+(\d{1,3})\s*\/\s*\d{1,3}(?=$|[\s,;:.)\-–—])/u);
+  if (m && Number(m[2]) >= 1) return valid(m[1], Number(m[2]));
   return null;
 }
 
@@ -56,7 +61,16 @@ export function seriesOf(b: Pick<Book, "title" | "series" | "seriesIndex">): (Se
   return p ? { ...p, detected: true } : null;
 }
 
-export const seriesKey = (name: string) => normalize(name);
+/** Numéros couverts par un tome : [3, 4] pour « La chronique des Bridgerton, Tomes 3 & 4 », sinon [index]. */
+export function tomeNumbers(title: string, index: number): number[] {
+  const all = volumeNumbers(title).filter((n) => n >= index && n <= index + 5).sort((a, b) => a - b);
+  const run = [index];
+  for (const n of all) if (n === run[run.length - 1] + 1) run.push(n);
+  return all.includes(index) || all[0] === index + 1 ? run : [index];
+}
+
+/** Clé d'une saga (normalisation commune, article en tête retiré : « Les Rougon-Macquart » = « Rougon-Macquart »). */
+export const seriesKey = (name: string) => sagaKey(name);
 
 export interface Saga {
   key: string;
@@ -84,7 +98,8 @@ export function groupSagas(books: Book[]): Saga[] {
   return [...map.values()]
     .map((g) => {
       g.tomes.sort((a, b) => a.index - b.index);
-      g.last = Math.max(...g.tomes.map((t) => t.index));
+      // un volume double (« Tomes 3 & 4 ») compte pour ses deux numéros
+      g.last = Math.max(...g.tomes.flatMap((t) => tomeNumbers(t.book.title, t.index)));
       g.ongoing =
         g.tomes.some((t) => ["lu", "en_cours", "pile"].includes(t.book.status)) && !g.tomes.some((t) => t.book.status === "abandonne");
       return g;
@@ -115,15 +130,6 @@ export function canonicalSagaName(typed: string, known: string[]): string {
   return known.find((n) => seriesKey(n) === k) ?? typed.trim();
 }
 
-/** Les deux auteurs partagent-ils un nom de famille ? (« J.K. Rowling » ~ « Rowling, J. K. ») */
-export function sameAuthor(a: string, b: string): boolean {
-  const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 2));
-  const wa = words(a);
-  if (!wa.size) return true;
-  for (const w of words(b)) if (wa.has(w)) return true;
-  return false;
-}
-
 /** Parmi des résultats de recherche, le tome `index` de la saga, du même auteur. */
 export function pickTome<T extends { title: string; author: string }>(results: T[], saga: Pick<Saga, "key" | "author">, index: number): T | null {
   return (
@@ -145,7 +151,7 @@ export function volumeFor(hit: Hit, sagaKey: string): number | null {
   const s = parseSeries(hit.title);
   if (s && seriesKey(s.name) === sagaKey) return s.index;
   const m = normalize(hit.title).match(/^(.+?) (\d{1,3})$/);
-  return m && m[1] === sagaKey ? Number(m[2]) : null;
+  return m && seriesKey(m[1]) === sagaKey ? Number(m[2]) : null;
 }
 
 export type NextPick<T> = { book: T; sure: boolean } | null;
@@ -175,7 +181,7 @@ export function pickNext<T extends Hit>(
     .filter((h) => volumeFor(h, saga.key) == null && (h.publishedYear ?? 0) >= lastYear)
     .filter((h) => {
       const t = normalize(h.title);
-      return t !== saga.key && !known.some((k) => t === k || t.startsWith(`${k} `) || k.startsWith(`${t} `));
+      return seriesKey(h.title) !== saga.key && !known.some((k) => t === k || t.startsWith(`${k} `) || k.startsWith(`${t} `));
     })
     .sort((a, b) => (a.publishedYear ?? 0) - (b.publishedYear ?? 0));
   return guess.length ? { book: guess[0], sure: false } : null;
@@ -185,3 +191,21 @@ export function pickNext<T extends Hit>(
 export const placeholderTitle = (saga: string, n: number) => `${saga} — Tome ${n}`;
 const PLACEHOLDER = / — Tome \d+$/;
 export const isPlaceholderTome = (b: { title: string; coverUrl?: string | null }) => !b.coverUrl && PLACEHOLDER.test(b.title);
+
+export type SagaGuess = { name: string; index: number; from: "catalogue" | "titre" | "auteur"; source?: string };
+
+/** Saga d'un livre qu'on ajoute : la série donnée par un catalogue (sûr), sinon un motif du titre (« Tome 3 », « T.3 »,
+ *  « vol. 3 », « 3/6 »), sinon une saga en cours du même auteur dans la bibliothèque, au tome suivant (à confirmer). */
+export function guessSaga(
+  b: { title: string; author: string },
+  fromCatalogue: { name: string; index: number; source?: string } | null,
+  books: Book[],
+): SagaGuess | null {
+  const known = knownSagaNames(books);
+  if (fromCatalogue) return { name: canonicalSagaName(fromCatalogue.name, known), index: fromCatalogue.index, from: "catalogue", source: fromCatalogue.source };
+  const p = parseSeries(b.title);
+  if (p) return { name: canonicalSagaName(p.name, known), index: p.index, from: "titre" };
+  if (!b.author.trim()) return null;
+  const saga = groupSagas(books).find((g) => sameAuthor(g.author, b.author) && !g.tomes.some((t) => normalize(t.book.title) === normalize(b.title)));
+  return saga ? { name: saga.name, index: Math.floor(saga.last) + 1, from: "auteur" } : null;
+}

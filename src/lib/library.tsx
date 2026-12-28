@@ -7,6 +7,8 @@ import { statusLabel, type Book, type NewBook, type Profile, type Status } from 
 import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 import { lookupIsbn } from "./lookup";
+import { findMatch, sameBook } from "./normalize";
+import { mergePatch, pickKeeper } from "./duplicates";
 import { API_REFUSED } from "./apiFetch";
 import { checkAvatarSource, toAvatar } from "./avatar";
 
@@ -21,7 +23,15 @@ interface LibraryCtx {
   books: Book[];
   error: string | null;
   dismissError(): void;
+  /** Crée une fiche. Refuse un livre dont l'ISBN est déjà dans la bibliothèque (jamais de doublon). */
   add(b: NewBook): Promise<Book>;
+  /** Ajoute le livre, ou RATTACHE la fiche qui existe déjà (même ISBN, ou même titre normalisé + auteur) :
+   *  sa saga et ses infos manquantes sont complétées, son statut n'est pas touché. Un doute (titre seulement proche)
+   *  n'est jamais tranché ici : `doubt` est renvoyé, l'appelant demande « C'est ce livre ? » puis rappelle avec
+   *  `decision` (la fiche confirmée, ou "new" pour créer quand même). */
+  addOrAttach(b: NewBook, decision?: Book | "new"): Promise<Placed>;
+  /** Fusionne des fiches du même livre : la plus complète est gardée et reprend ce que savent les autres. */
+  mergeBooks(group: Book[]): Promise<Book>;
   /** Ajout en lot (import Goodreads). */
   addMany(bs: NewBook[]): Promise<Book[]>;
   update(id: string, patch: Partial<Book>): Promise<void>;
@@ -45,6 +55,27 @@ interface LibraryCtx {
 const GOAL_KEY = "mini-biblio:objectif";
 
 export type Toast = { id: number; text: string; undo?: () => void };
+export type Placed = { kind: "added" | "attached"; book: Book } | { kind: "doubt"; book: Book };
+
+/** Ce qu'un nouvel ajout apporte à la fiche existante : sa saga, et les infos qui lui manquent (jamais d'écrasement). */
+export function attachPatch(existing: Book, b: NewBook, others: Book[]): Partial<Book> {
+  const patch: Partial<Book> = {};
+  if (b.series && (existing.series == null || existing.series === "")) {
+    patch.series = b.series;
+    patch.seriesIndex = b.seriesIndex ?? existing.seriesIndex;
+  } else if (b.series && existing.seriesIndex == null && b.seriesIndex != null && existing.series === b.series) {
+    patch.seriesIndex = b.seriesIndex;
+  }
+  const isbn = b.isbn && !existing.isbn && !others.some((o) => o.id !== existing.id && o.isbn === b.isbn) ? b.isbn : null;
+  if (isbn) patch.isbn = isbn;
+  if (!existing.coverUrl && b.coverUrl) patch.coverUrl = b.coverUrl;
+  if (!existing.summary && b.summary) patch.summary = b.summary;
+  if (!existing.publisher && b.publisher) patch.publisher = b.publisher;
+  if (!existing.publishedYear && b.publishedYear) patch.publishedYear = b.publishedYear;
+  if (!existing.pageCount && b.pageCount) patch.pageCount = b.pageCount;
+  if (!existing.categories.length && b.categories.length) patch.categories = b.categories;
+  return patch;
+}
 /** Durée pendant laquelle « Annuler » reste possible. */
 export const UNDO_MS = 5000;
 
@@ -280,11 +311,63 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const add = useCallback(
     async (b: NewBook) => {
-      const book = await repo.add(b);
+      const same = b.isbn ? books.find((x) => sameBook(x, b) === "exact") : undefined;
+      if (same) throw new Error(`« ${same.title} » est déjà dans ta bibliothèque.`);
+      let book: Book;
+      try {
+        book = await repo.add(b);
+      } catch (e) {
+        // Garde-fou en base (migration 0012) : même ISBN déjà enregistré, peut-être depuis un autre appareil.
+        if ((e as { code?: string })?.code === "23505") {
+          await reload();
+          throw new Error("Ce livre est déjà dans ta bibliothèque.");
+        }
+        throw e;
+      }
       setBooks((xs) => [book, ...xs]);
       return book;
     },
-    [repo],
+    [repo, books, reload],
+  );
+
+  const addOrAttach = useCallback(
+    async (b: NewBook, decision?: Book | "new"): Promise<Placed> => {
+      let target: Book | undefined;
+      if (decision && decision !== "new") target = decision;
+      else if (!decision) {
+        const m = findMatch(b, books);
+        if (m?.kind === "maybe") return { kind: "doubt", book: m.book };
+        target = m?.book;
+      }
+      if (!target) return { kind: "added", book: await add(b) };
+      const patch = attachPatch(target, b, books);
+      if (!Object.keys(patch).length) return { kind: "attached", book: target };
+      const saved = await repo.update(target.id, patch);
+      setBooks((xs) => xs.map((x) => (x.id === saved.id ? saved : x)));
+      return { kind: "attached", book: saved };
+    },
+    [repo, books, add],
+  );
+
+  const mergeBooks = useCallback(
+    async (group: Book[]) => {
+      const keep = pickKeeper(group);
+      const drop = group.filter((b) => b.id !== keep.id);
+      const { isbn, ...patch } = mergePatch(keep, drop);
+      try {
+        // 1) la fiche gardée reprend tout ; 2) les doubles lui passent citations et prêts, puis disparaissent ;
+        // 3) l'ISBN d'un double, s'il en avait un, en dernier (un seul livre par ISBN, garde-fou 0012).
+        let saved = Object.keys(patch).length ? await repo.update(keep.id, patch) : keep;
+        await repo.absorb(keep.id, drop.map((b) => b.id));
+        if (isbn) saved = await repo.update(keep.id, { isbn });
+        setBooks((xs) => xs.filter((x) => !drop.some((d) => d.id === x.id)).map((x) => (x.id === saved.id ? saved : x)));
+        return saved;
+      } catch (e) {
+        await reload(); // une étape a pu passer : on affiche ce qui est réellement enregistré
+        throw e;
+      }
+    },
+    [repo, reload],
   );
 
   const addMany = useCallback(
@@ -470,6 +553,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     dismissError,
     reportError,
     add,
+    addOrAttach,
+    mergeBooks,
     addMany,
     update,
     setStatus,

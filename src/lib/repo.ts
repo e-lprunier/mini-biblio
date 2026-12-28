@@ -9,6 +9,8 @@ export interface BookRepo {
   addMany(bs: NewBook[]): Promise<Book[]>;
   update(id: string, patch: Partial<Book>): Promise<Book>;
   remove(id: string): Promise<void>;
+  /** Fin d'une fusion de doublons : citations et prêts des fiches `drop` passent sur `keep`, puis elles sont supprimées. */
+  absorb(keep: string, drop: string[]): Promise<void>;
 }
 
 const now = () => new Date().toISOString();
@@ -33,8 +35,8 @@ function build(b: NewBook, id: string): Book {
     startedAt: b.startedAt ?? null,
     finishedAt: b.finishedAt ?? null,
     currentPage: null,
-    series: null,
-    seriesIndex: null,
+    series: b.series ?? null,
+    seriesIndex: b.seriesIndex ?? null,
     createdAt: b.createdAt ?? now(),
     updatedAt: now(),
   };
@@ -82,6 +84,10 @@ export class LocalRepo implements BookRepo {
   }
   async remove(id: string) {
     this.write(this.read().filter((b) => b.id !== id));
+  }
+  async absorb(_keep: string, drop: string[]) {
+    // En local, ni citations ni prêts : il suffit de retirer les doubles.
+    this.write(this.read().filter((b) => !drop.includes(b.id)));
   }
 }
 
@@ -203,6 +209,10 @@ export class SupabaseRepo implements BookRepo {
   }
   async remove(id: string) {
     const { error } = await supabase().from("books").delete().eq("id", id);
+    if (error) throw error;
+  }
+  async absorb(keep: string, drop: string[]) {
+    const { error } = await supabase().rpc("absorb_books", { p_keep: keep, p_drop: drop });
     if (error) throw error;
   }
 }

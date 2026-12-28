@@ -118,6 +118,7 @@ export default function ImportPage() {
               <p className="text-center text-sm text-parchment-mute">
                 {rated > 0 && `${rated} avec ta note. `}
                 {preview.duplicates > 0 && `${preview.duplicates} déjà dans ta bibliothèque ou en double, ignoré${preview.duplicates > 1 ? "s" : ""}. `}
+                {preview.doubts > 0 && `${preview.doubts} au titre proche d'un livre déjà là : importé${preview.doubts > 1 ? "s" : ""}, à vérifier ensuite dans Profil › Doublons. `}
                 {preview.skipped > 0 && `${preview.skipped} ligne${preview.skipped > 1 ? "s" : ""} sans titre ignorée${preview.skipped > 1 ? "s" : ""}.`}
               </p>
               {preview.books.length > 0 && (

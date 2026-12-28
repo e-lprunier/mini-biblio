@@ -1,9 +1,9 @@
 /* Lancer : npm run test:unit */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addTomes, assignTomes, isPlaceholderTome, MAX_TOMES, placeholderTitle, tomesToAdd } from "./addTomes";
+import { addTomes, assignTomes, isPlaceholderTome, MAX_TOMES, placeholderTitle, tomeRows, tomesToAdd } from "./addTomes";
 import { ApiRefused } from "./apiFetch";
-import { groupSagas } from "./series";
+import { groupSagas, parseSeries } from "./series";
 import type { Book, BookCandidate, SagaHit } from "./types";
 
 const book = (id: string, title: string, o: Partial<Book> = {}): Book => ({
@@ -88,4 +88,61 @@ test("ajout : annulé en cours de route, rien de plus n'est ajouté", async () =
   });
   assert.deepEqual(saved, [2]);
   assert.equal(p.done, 1);
+});
+
+/* ───── Liste des tomes (« Ajouter les tomes… ») ───── */
+
+const rowsSummary = (rows: ReturnType<typeof tomeRows>) =>
+  rows.map((r) => `${r.numbers.join("&")}:${r.inSaga ? "saga" : r.mine ? "biblio" : r.doubt ? "doute" : r.hit ? r.hit.title : "?"}`);
+
+test("liste des tomes : Harry Potter, sept titres différents, rangés par la série du catalogue", () => {
+  const titles = ["Harry Potter à l'école des sorciers", "Harry Potter et la chambre des secrets", "Harry Potter et le prisonnier d'Azkaban",
+    "Harry Potter et la coupe de feu", "Harry Potter et l'ordre du phénix", "Harry Potter et le prince de sang-mêlé", "Harry Potter et les reliques de la mort"];
+  const hp = book("hp1", titles[0], { author: "J. K. Rowling", series: "Harry Potter", seriesIndex: 1 });
+  const saga = groupSagas([hp])[0];
+  const hits = titles.map((t, i) => hit(t, i + 1, { author: "Rowling, J. K.", seriesName: "Harry Potter", isbn: `97820705${i}` }));
+  const rows = tomeRows(hits.reverse(), saga, [hp]);
+  assert.deepEqual(rowsSummary(rows), ["1:saga", ...titles.slice(1).map((t, i) => `${i + 2}:${t}`)]);
+});
+
+test("liste des tomes : Bleus, Blancs, Rouges, le tome 2 déjà dans la bibliothèque sans saga est rattaché, pas recréé", () => {
+  const t1 = book("bbr1", "Bleus, Blancs, Rouges Tome 1", { author: "Benjamin Dierstein", isbn: "9782073117779", series: "Bleus, Blancs, Rouges", seriesIndex: 1 });
+  const t2 = book("bbr2", "L'étendard sanglant est levé", { author: "Benjamin Dierstein", isbn: "9782073117823", status: "en_cours" });
+  const saga = groupSagas([t1, t2])[0];
+  const hits = [
+    hit("L’étendard sanglant est levé", 2, { author: "Dierstein, Benjamin", seriesName: "Bleus, blancs, rouges", isbn: "9782073117823" }),
+    hit("14 juillet", 3, { author: "Benjamin Dierstein", seriesName: "Bleus, blancs, rouges", isbn: "9782080473783" }),
+  ];
+  const rows = tomeRows(hits, saga, [t1, t2]);
+  assert.deepEqual(rowsSummary(rows), ["1:saga", "2:biblio", "3:14 juillet"]);
+  assert.equal(rows[1].mine?.id, "bbr2");
+});
+
+test("liste des tomes : Naruto, même titre et 72 tomes ; une plage au-delà de ce qui est trouvé", () => {
+  const owned = [book("n1", "Naruto - Tome 1"), book("n2", "Naruto - Tome 2"), book("x", "Naruto Tome 05")];
+  const saga = groupSagas(owned)[0];
+  const hits = Array.from({ length: 72 }, (_, i) => hit(`Naruto Tome ${i + 1}`, null));
+  const rows = tomeRows(hits, saga, owned);
+  assert.equal(rows.length, 72);
+  assert.deepEqual(rowsSummary(rows).slice(0, 6), ["1:saga", "2:saga", "3:Naruto Tome 3", "4:Naruto Tome 4", "5:saga", "6:Naruto Tome 6"]);
+  assert.equal(rows[71].hit?.title, "Naruto Tome 72");
+  // plage demandée au-delà de ce qu'on a trouvé : des lignes sans édition, à chercher tome par tome
+  assert.equal(tomeRows([], saga, owned, 30).length, 30);
+  assert.equal(tomeRows([], saga, owned, 30)[29].hit, null);
+});
+
+test("liste des tomes : Bridgerton, volumes doubles « Tomes 3 & 4 »", () => {
+  assert.deepEqual(parseSeries("La chronique des Bridgerton Tomes 3 & 4"), { name: "La chronique des Bridgerton", index: 3 });
+  const owned = [book("b12", "La chronique des Bridgerton Tomes 1 & 2", { author: "Julia Quinn" })];
+  const saga = groupSagas(owned)[0];
+  assert.equal(saga.last, 2);
+  const hits = ["Tomes 3 & 4", "Tomes 5 & 6", "Tomes 7 & 8", "Tome 9"].map((t) => hit(`La chronique des Bridgerton ${t}`, null, { author: "Julia Quinn" }));
+  assert.deepEqual(rowsSummary(tomeRows(hits, saga, owned)), [
+    "1&2:saga", "3&4:La chronique des Bridgerton Tomes 3 & 4", "5&6:La chronique des Bridgerton Tomes 5 & 6",
+    "7&8:La chronique des Bridgerton Tomes 7 & 8", "9:La chronique des Bridgerton Tome 9",
+  ]);
+});
+
+test("« Dune 2/6 » : tome 2 sur 6", () => {
+  assert.deepEqual(parseSeries("Dune 2/6"), { name: "Dune", index: 2 });
 });

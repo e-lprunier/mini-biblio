@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test:db": "node --test supabase/tests/rls.test.mjs",
-    "test:unit": "node --import jiti/register --test src/lib/*.test.ts"
+    "test:unit": "node --import jiti/register --test src/lib/*.test.ts",
+    "test:recherche": "node --import jiti/register scripts/searchBench.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

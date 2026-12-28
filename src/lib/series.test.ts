@@ -162,3 +162,14 @@ test("Naruto : titre constant, le numéro vient du titre ou de la série, jamais
   assert.equal(volumeFor(spinOff, "naruto"), null);
   assert.equal(findMatch(bnf, [{ id: "x", isbn: null, title: "Naruto - Tome 1", author: "Masashi Kishimoto" } as unknown as Book]), null);
 });
+
+test("saga d'un livre ajouté : catalogue, sinon titre, sinon même auteur (à confirmer)", async () => {
+  const { guessSaga } = await import("./series");
+  const lib = [book("1", "Bleus, Blancs, Rouges Tome 1", "lu", { author: "Benjamin Dierstein", series: "Bleus, Blancs, Rouges", seriesIndex: 1 })];
+  // catalogue : le nom déjà connu l'emporte sur sa graphie (« Bleus, blancs, rouges »)
+  assert.deepEqual(guessSaga({ title: "L'étendard sanglant est levé", author: "Benjamin Dierstein" }, { name: "Bleus, blancs, rouges", index: 2, source: "BnF" }, lib),
+    { name: "Bleus, Blancs, Rouges", index: 2, from: "catalogue", source: "BnF" });
+  assert.deepEqual(guessSaga({ title: "Astérix T.3", author: "Goscinny" }, null, lib), { name: "Astérix", index: 3, from: "titre" });
+  assert.deepEqual(guessSaga({ title: "L'étendard sanglant est levé", author: "Dierstein, Benjamin" }, null, lib), { name: "Bleus, Blancs, Rouges", index: 2, from: "auteur" });
+  assert.equal(guessSaga({ title: "Un autre livre", author: "Jean Martin" }, null, lib), null);
+});

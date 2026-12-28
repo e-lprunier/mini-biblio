@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0011), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0012), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -358,6 +358,44 @@ test("photo de profil : seulement son dossier, seulement par set_my_avatar", asy
   await as("eve", "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.eve}/avatar-2.webp`]);
   await as("dan", "delete from storage.objects where bucket_id = 'avatars'");  // ne touche que son dossier
   assert.deepEqual((await admin("select name from storage.objects")).map((r) => r.name), [`${ids.eve}/avatar-2.webp`]);
+});
+
+test("la migration 0012 est rejouable", async () => {
+  await db.exec(load("0012_doublons.sql"));
+});
+
+test("doublons : jamais deux livres du même lecteur avec le même ISBN (ISBN-10 = ISBN-13)", async () => {
+  await as("alice", "insert into public.books (title, author, isbn, status) values ('Dune', 'Frank Herbert', '9782221252055', 'pile')");
+  await assert.rejects(as("alice", "insert into public.books (title, author, isbn, status) values ('Dune (autre)', 'Herbert', '9782221252055', 'lu')"));
+  // même livre en ISBN-10 : refusé aussi
+  await as("alice", "insert into public.books (title, author, isbn, status) values ('Fondation', 'Asimov', '9782070360536', 'pile')");
+  await assert.rejects(as("alice", "insert into public.books (title, author, isbn, status) values ('Fondation', 'Asimov', '2070360535', 'pile')"));
+  // un autre lecteur peut avoir le même livre ; deux livres sans ISBN restent possibles
+  await as("bob", "insert into public.books (title, author, isbn, status) values ('Dune', 'Frank Herbert', '9782221252055', 'pile')");
+  await as("alice", "insert into public.books (title, author, status) values ('Sans ISBN', 'X', 'pile'), ('Sans ISBN', 'X', 'pile')");
+  // la migration refuse de s'appliquer tant qu'il reste des doublons d'ISBN
+  await admin("drop index public.books_isbn_unique");
+  await admin("insert into public.books (user_id, title, author, isbn, status) values ($1, 'Dune bis', 'Herbert', '9782221252055', 'pile')", [ids.alice]);
+  await assert.rejects(db.exec(load("0012_doublons.sql")), /fusionner/);
+  await db.exec("rollback"); // la migration a échoué dans sa transaction : on la referme
+  await admin("delete from public.books where title = 'Dune bis'");
+  await db.exec(load("0012_doublons.sql"));
+});
+
+test("fusion de doublons : citations et prêts passent sur la fiche gardée, les doubles sont supprimés", async () => {
+  const [{ id: keep }] = await as("alice", "insert into public.books (title, author, status) values ('L''étendard sanglant est levé', 'Benjamin Dierstein', 'en_cours') returning id");
+  const [{ id: dup }] = await as("alice", "insert into public.books (title, author, status, series, series_index) values ('L’étendard sanglant est levé', 'Benjamin Dierstein', 'en_cours', 'Bleus, Blancs, Rouges', 2) returning id");
+  await as("alice", "insert into public.quotes (book_id, text) values ($1, 'Une citation')", [dup]);
+  await as("alice", "insert into public.loans (book_id, borrower) values ($1, 'Paul'), ($2, 'Zoé')", [keep, dup]);
+  // personne d'autre ne peut fusionner (ni lire) ces fiches
+  await assert.rejects(as("bob", "select public.absorb_books($1, array[$2]::uuid[])", [keep, dup]), /introuvable/);
+  await assert.rejects(as(null, "select public.absorb_books($1, array[$2]::uuid[])", [keep, dup]));
+  await assert.rejects(as("alice", "select public.absorb_books($1, array[$1]::uuid[])", [keep]), /invalide/);
+  await as("alice", "select public.absorb_books($1, array[$2]::uuid[])", [keep, dup]);
+  assert.equal((await as("alice", "select count(*)::int n from public.books where id = $1", [dup]))[0].n, 0);
+  assert.deepEqual((await as("alice", "select text from public.quotes where book_id = $1", [keep])).map((r) => r.text), ["Une citation"]);
+  const loans = await as("alice", "select borrower, returned_on is null as en_cours from public.loans where book_id = $1 order by borrower", [keep]);
+  assert.deepEqual(loans.map((l) => [l.borrower, l.en_cours]), [["Paul", true], ["Zoé", false]]); // un seul prêt en cours
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

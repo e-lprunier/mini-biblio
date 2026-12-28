@@ -538,3 +538,37 @@ def test_candidates_for_can_collect_more_pages():
     queries = {q for q, _ in gb.calls}
     assert all(sorted(st for q2, st in gb.calls if q2 == q) == [0, 40, 80] for q in queries)
     assert len(found) == 2 * len(queries)  # 2 pages non vides par requête, arrêt à la page vide
+
+
+# ───────── Normalisation commune avec l'app (tests/normalisation.json) ─────────
+
+import json as _json
+
+from minibiblio_recos.text import normalize as _normalize, saga_key, same_author, same_book, title_key
+
+_CASES = _json.loads((Path(__file__).parent / "normalisation.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("raw,out", _CASES["normalize"])
+def test_normalisation_commune(raw, out):
+    assert _normalize(raw) == out
+
+
+@pytest.mark.parametrize("raw,out", _CASES["titleKey"])
+def test_cle_de_titre_commune(raw, out):
+    assert title_key(raw) == out
+
+
+@pytest.mark.parametrize("raw,out", _CASES["sagaKey"])
+def test_cle_de_saga_commune(raw, out):
+    assert saga_key(raw) == out
+
+
+@pytest.mark.parametrize("a,b,out", _CASES["sameAuthor"])
+def test_meme_auteur_commun(a, b, out):
+    assert same_author(a, b) is out and same_author(b, a) is out
+
+
+@pytest.mark.parametrize("a,b,out", _CASES["sameBook"])
+def test_meme_livre_commun(a, b, out):
+    assert same_book(tuple(a), tuple(b)) == out

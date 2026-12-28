@@ -83,6 +83,8 @@ export type GoodreadsImport = {
   books: NewBook[];
   /** Déjà dans la bibliothèque, ou en double dans le fichier. */
   duplicates: number;
+  /** Titres proches d'un livre déjà là : importés, à vérifier dans l'écran Doublons. */
+  doubts: number;
   /** Lignes sans titre. */
   skipped: number;
 };
@@ -107,6 +109,7 @@ export function readGoodreads(text: string, existing: Book[]): GoodreadsImport {
   };
   const books: NewBook[] = [];
   let duplicates = 0;
+  let doubts = 0;
   let skipped = 0;
   // Doublons : contre la bibliothèque et contre les lignes déjà retenues (forme minimale pour findMatch)
   const seen: Book[] = [...existing];
@@ -119,10 +122,13 @@ export function readGoodreads(text: string, existing: Book[]): GoodreadsImport {
     }
     const author = (r[iAuthor] ?? "").trim();
     const isbn = isbnOf(get(r, "ISBN13")) ?? isbnOf(get(r, "ISBN"));
-    if (findMatch({ isbn, title, author }, seen)) {
+    const m = findMatch({ isbn, title, author }, seen);
+    if (m && m.kind !== "maybe") {
       duplicates++;
       continue;
     }
+    // Titre seulement proche : importé quand même (jamais ignoré sans le dire), et signalé ; l'écran Doublons tranchera.
+    if (m) doubts++;
     const owned = (intOf(get(r, "Owned Copies")) ?? 0) > 0;
     const status = statusOf(get(r, "Exclusive Shelf") ?? "", owned);
     const rating = intOf(get(r, "My Rating"));
@@ -148,5 +154,5 @@ export function readGoodreads(text: string, existing: Book[]): GoodreadsImport {
     books.push(book);
     seen.push({ ...book, id: `import-${books.length}`, isbn, author } as Book);
   }
-  return { books, duplicates, skipped };
+  return { books, duplicates, doubts, skipped };
 }

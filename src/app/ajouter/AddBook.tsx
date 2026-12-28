@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, ImageUp, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { flyToShelf } from "@/lib/fly";
-import { lookupIsbn, searchBooks } from "@/lib/lookup";
+import { lookupIsbn, lookupSeries, searchBooks } from "@/lib/lookup";
 import { apiFetch } from "@/lib/apiFetch";
 import { cleanIsbn, findMatch } from "@/lib/normalize";
+import { guessSaga } from "@/lib/series";
+import { SameBookPrompt } from "@/components/SameBookPrompt";
 import { statusLabel, type BookCandidate, type Status } from "@/lib/types";
 import { Scanner } from "@/components/Scanner";
 import { BookCover } from "@/components/BookCover";
@@ -350,13 +352,30 @@ function ManualForm({ initialTitle, onDone }: { initialTitle: string; onDone: (c
 }
 
 function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () => void }) {
-  const { books, add, setStatus, notify, reportError } = useLibrary();
+  const { books, add, addOrAttach, setStatus, notify, reportError } = useLibrary();
   const coverRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
-  const match = findMatch(candidate, books);
+  const [notThatOne, setNotThatOne] = useState(false);
+  const found = findMatch(candidate, books);
+  // Doute (titre seulement proche) : on demande « C'est ce livre ? » avant de proposer l'ajout.
+  const doubt = found?.kind === "maybe" && !notThatOne ? found.book : null;
+  const match = found && found.kind !== "maybe" ? found : null;
   const [status, setSt] = useState<Status>("wishlist");
   const [owned, setOwned] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Saga : celle d'un catalogue (BnF, Google Books), sinon un motif du titre, sinon une saga du même auteur (à confirmer).
+  const [catalogueSeries, setCatalogueSeries] = useState<{ name: string; index: number; source: string } | null>(null);
+  const saga = useMemo(() => guessSaga(candidate, catalogueSeries, books), [candidate, catalogueSeries, books]);
+  const [sagaChoice, setSagaChoice] = useState<boolean | null>(null);
+  const inSaga = sagaChoice ?? (saga ? saga.from !== "auteur" : false);
+  useEffect(() => {
+    if (!candidate.isbn) return;
+    const ctrl = new AbortController();
+    lookupSeries(candidate.isbn, ctrl.signal)
+      .then((s) => !ctrl.signal.aborted && setCatalogueSeries(s))
+      .catch(() => {}); // sans catalogue : motif du titre ou même auteur
+    return () => ctrl.abort();
+  }, [candidate.isbn]);
 
   function pick(s: Status) {
     setSt(s);
@@ -366,7 +385,7 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
   async function save() {
     setSaving(true);
     try {
-      const book = await add({ ...candidate, status, owned });
+      const book = await add({ ...candidate, status, owned, ...(saga && inSaga ? { series: saga.name, seriesIndex: saga.index } : {}) });
       // La couverture file vers l'onglet Biblio (la wishlist est dans la pièce, à gauche), puis on ouvre sa fiche.
       await flyToShelf(coverRef.current, "/");
       notify(status === "wishlist" ? "Ajouté à ta wishlist" : "Rangé dans ta bibliothèque");
@@ -394,7 +413,20 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
         </div>
       </div>
 
-      {match ? (
+      {doubt ? (
+        <SameBookPrompt
+          existing={doubt}
+          onSame={async () => {
+            try {
+              const placed = await addOrAttach({ ...candidate, status: doubt.status, owned: doubt.owned }, doubt); // complète sa fiche
+              router.push(`/livre/${placed.book.id}`);
+            } catch (e) {
+              reportError(e instanceof Error ? e.message : "Enregistrement impossible pour l'instant.");
+            }
+          }}
+          onOther={() => setNotThatOne(true)}
+        />
+      ) : match ? (
         <div className="panel space-y-3 border-bottle-light/60 bg-bottle/40 p-4">
           <p className="flex items-start gap-2 text-lg">
             <Check className="mt-1 shrink-0 text-brass-light" size={20} />
@@ -427,6 +459,22 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
             <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} className="h-5 w-5 accent-[#c9a45c]" />
             Je le possède
           </label>
+          {saga && (
+            <label className="flex items-start gap-3 text-parchment-dim">
+              <input type="checkbox" checked={inSaga} onChange={(e) => setSagaChoice(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[#c9a45c]" />
+              <span>
+                {saga.from === "auteur" ? "Fait partie de " : "Saga "}« {saga.name} », tome {saga.index}
+                {saga.from === "auteur" ? " ?" : ""}
+                <span className="block text-xs text-parchment-mute">
+                  {saga.from === "catalogue"
+                    ? `D'après ${saga.source ?? "le catalogue"}.`
+                    : saga.from === "titre"
+                      ? "Lu dans le titre."
+                      : "Tu as cette saga du même auteur : coche si ce livre en est la suite."}
+                </span>
+              </span>
+            </label>
+          )}
           <button onClick={save} disabled={saving} className="btn-brass w-full py-3 text-lg disabled:opacity-60">
             {saving ? "Rangement…" : "Ajouter à ma bibliothèque"}
           </button>

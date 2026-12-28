@@ -37,6 +37,14 @@ export async function searchBooks(query: string, max = 8): Promise<BookCandidate
   return (data?.books as BookCandidate[] | undefined) ?? [];
 }
 
+/** Saga et numéro de tome d'une édition selon les catalogues (BnF, Google Books), ou null. */
+export async function lookupSeries(raw: string, signal?: AbortSignal): Promise<{ name: string; index: number; source: string } | null> {
+  const isbn = cleanIsbn(raw);
+  if (!isbn) return null;
+  const data = await getJson(`/api/livres?serie=${isbn}`, signal);
+  return (data?.series as { name: string; index: number; source: string } | null) ?? null;
+}
+
 /** Livres d'une saga (auteur + nom de saga), avec le numéro de tome quand un catalogue le donne. */
 export async function searchSaga(name: string, author: string, index: number): Promise<SagaHit[]> {
   const p = new URLSearchParams({ saga: name, auteur: author, tome: String(index) });

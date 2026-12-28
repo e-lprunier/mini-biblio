@@ -23,7 +23,7 @@ import numpy as np
 from .candidates import Candidate, GoogleBooks, keywords
 from .engine import Liked, book_weight, profile, rank
 from .supabase import Supabase, format_vector, parse_vector
-from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key, same_volumes
+from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key, same_book, same_volumes, title_key
 
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"  # 384 dimensions, français OK
 # Révision figée du modèle sur Hugging Face : une mise à jour du dépôt ne change pas les vecteurs en silence.
@@ -144,17 +144,18 @@ def recommend_user(
     # Exclusions : livres possédés (ISBN, titre+auteur, autres éditions), recos écartées
     owned_isbn = {isbn13(b["isbn"]) for b in user_books if b["isbn"]}
     # Un autre tome d'une saga possédée n'est pas « déjà possédé » : les numéros de tome doivent concorder.
-    owned = [(core_title(b["title"]), last_name(b["author"]), b["title"]) for b in user_books]
+    owned = [(title_key(b["title"]), b) for b in user_books]
 
     def is_new(c: Candidate) -> bool:
-        ct, cl = core_title(c.title), last_name(c.author)
         if isbn13(c.isbn) in owned_isbn:
             return False
-        for t, author, full in owned:
-            same_title = (t, author) == (ct, cl) or (
-                len(t) >= 6 and (ct == t or ct.startswith(t + " ") or f" {t} " in f" {ct} ")
-            )
-            if same_title and same_volumes(c.title, full):
+        ct = title_key(c.title)
+        for t, b in owned:
+            # même livre selon la normalisation commune (doute compris : on ne recommande pas un livre peut-être déjà là),
+            # ou titre possédé contenu dans le titre proposé (« Dune » dans « Dune : édition illustrée »)
+            if same_book((c.title, c.author, c.isbn), (b["title"], b["author"], b["isbn"])):
+                return False
+            if len(t) >= 6 and f" {t} " in f" {ct} " and same_volumes(c.title, b["title"]):
                 return False
         return rec_key(c.isbn, c.title, c.author) not in dismissed
 
