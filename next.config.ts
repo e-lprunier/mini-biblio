@@ -15,11 +15,12 @@ const supabaseOrigins = supabaseUrl ? (() => {
 })() : "";
 
 const IMAGE_HOSTS = [
+  supabaseUrl ? new URL(supabaseUrl).origin : "", // photos de profil (Supabase Storage, bucket « avatars »)
   "https://books.google.com", // couvertures Google Books
   "https://*.googleusercontent.com", // couvertures Google Books, avatars Google
   "https://covers.openlibrary.org", // couvertures Open Library…
   "https://archive.org https://*.archive.org", // … qui redirigent vers archive.org
-].join(" ");
+].filter(Boolean).join(" ");
 
 const csp = [
   "default-src 'self'",

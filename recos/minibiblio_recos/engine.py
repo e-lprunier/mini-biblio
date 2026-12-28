@@ -21,7 +21,8 @@ def book_weight(status: str, rating: float | None) -> float:
     Sans note : lu / en cours +0.5, pile / wishlist +0.3 (une envie dit aussi quelque chose), abandonné -0.5."""
     if rating:
         return float(rating) - 2.5
-    return {"lu": 0.5, "en_cours": 0.5, "pile": 0.3, "wishlist": 0.3, "abandonne": -0.5}.get(status, 0.0)
+    # « collection » (possédé, pas prévu à la lecture) ne dit rien des goûts : poids nul, comme un statut inconnu.
+    return {"lu": 0.5, "en_cours": 0.5, "pile": 0.3, "wishlist": 0.3, "abandonne": -0.5, "collection": 0.0}.get(status, 0.0)
 
 
 def unit(v: np.ndarray) -> np.ndarray:

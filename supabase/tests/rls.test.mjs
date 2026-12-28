@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0009), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0010), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -23,6 +23,18 @@ const BOOTSTRAP = `
   create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}', created_at timestamptz not null default now());
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   grant usage on schema auth to anon, authenticated;
+  -- Bouchon du schéma storage de Supabase (assez pour tester les politiques du bucket avatars)
+  create schema storage;
+  create table storage.buckets (id text primary key, name text not null, public boolean not null default false,
+                                file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id),
+                                name text not null, owner uuid default auth.uid());
+  alter table storage.objects enable row level security;
+  create function storage.foldername(name text) returns text[] language sql immutable as
+    $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+  grant usage on schema storage to anon, authenticated;
+  grant all on storage.objects to anon, authenticated;
+  grant select on storage.buckets to anon, authenticated;
   grant usage on schema public to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
   alter default privileges in schema public grant all on sequences to anon, authenticated;
@@ -284,6 +296,42 @@ test("bornes côté base : textes trop longs refusés", async () => {
   await assert.rejects(as("alice", "update public.profiles set bio = repeat('x', 501) where id = $1", [ids.alice]), /violates check constraint/);
   await assert.rejects(as("alice", "update public.profiles set display_name = repeat('x', 101) where id = $1", [ids.alice]), /violates check constraint/);
   await assert.rejects(as("alice", "insert into public.rec_dismissed (rec_key) values (repeat('x', 301))"), /violates check constraint/);
+});
+
+test("la migration 0010 est rejouable", async () => {
+  await db.exec(load("0010_collection_avatars.sql"));
+});
+
+test("« Dans ma collection » : statut accepté, jamais dans le fil", async () => {
+  const before = (await admin("select count(*)::int n from public.activity where user_id = $1", [ids.eve]))[0].n;
+  await as("eve", "insert into public.books (title, author, status) values ('Beau livre', 'X', 'collection')");
+  const [{ id }] = await as("eve", "select id from public.books where title = 'Livre de eve'");
+  await as("eve", "update public.books set status = 'collection' where id = $1", [id]);
+  assert.equal((await as("eve", "select count(*)::int n from public.books where status = 'collection'"))[0].n, 2);
+  assert.equal((await admin("select count(*)::int n from public.activity where user_id = $1", [ids.eve]))[0].n, before);
+});
+
+test("photo de profil : seulement son dossier, seulement par set_my_avatar", async () => {
+  const url = (who, file = "avatar-1.webp") => `https://abcd.supabase.co/storage/v1/object/public/avatars/${ids[who]}/${file}`;
+  await as("dan", "select public.set_my_avatar($1)", [url("dan")]);
+  assert.equal((await admin("select avatar_url from public.profiles where id = $1", [ids.dan]))[0].avatar_url, url("dan"));
+  await assert.rejects(as("dan", "select public.set_my_avatar($1)", [url("eve")]));                       // dossier d'un autre
+  await assert.rejects(as("dan", "select public.set_my_avatar('https://pixel-espion.example/a.png')"));  // autre site
+  await assert.rejects(as("dan", "select public.set_my_avatar($1)", [url("dan", "a.svg")]));             // format refusé
+  await assert.rejects(as(null, "select public.set_my_avatar(null)"));
+  await assert.rejects(as("dan", "update public.profiles set avatar_url = null where id = $1", [ids.dan])); // colonne non modifiable
+  await as("dan", "select public.set_my_avatar(null)");
+  assert.equal((await admin("select avatar_url from public.profiles where id = $1", [ids.dan]))[0].avatar_url, null);
+
+  const [bucket] = await admin("select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'avatars'");
+  assert.deepEqual([bucket.public, Number(bucket.file_size_limit), bucket.allowed_mime_types], [true, 2097152, ["image/jpeg", "image/png", "image/webp"]]);
+  await as("dan", "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.dan}/avatar-1.webp`]);
+  await assert.rejects(as("dan", "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.eve}/avatar-1.webp`]));
+  await assert.rejects(as("dan", "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.dan}/sous/dossier.webp`]));
+  await assert.rejects(as(null, "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.dan}/x.webp`]));
+  await as("eve", "insert into storage.objects (bucket_id, name) values ('avatars', $1)", [`${ids.eve}/avatar-2.webp`]);
+  await as("dan", "delete from storage.objects where bucket_id = 'avatars'");  // ne touche que son dossier
+  assert.deepEqual((await admin("select name from storage.objects")).map((r) => r.name), [`${ids.eve}/avatar-2.webp`]);
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

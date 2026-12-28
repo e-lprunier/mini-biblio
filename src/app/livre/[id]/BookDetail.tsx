@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Sparkles, Trash2 } from "lucide-react";
+import { Loader2, Sparkles, Trash2, X } from "lucide-react";
 import { lookupIsbn, searchBooks } from "@/lib/lookup";
 import { findMatch } from "@/lib/normalize";
 import type { Book } from "@/lib/types";
@@ -36,7 +36,9 @@ export function BookDetail() {
       </div>
     );
 
-  const showDates = book.status === "en_cours" || book.status === "lu" || book.status === "abandonne";
+  // Une date saisie reste visible (donc effaçable) même si le statut a changé depuis.
+  const showStart = book.status === "en_cours" || book.status === "lu" || book.status === "abandonne" || !!book.startedAt;
+  const showEnd = book.status === "lu" || book.status === "abandonne" || !!book.finishedAt;
 
   return (
     <article className="rise mx-auto max-w-3xl space-y-7">
@@ -83,17 +85,23 @@ export function BookDetail() {
         </label>
         {book.owned && book.status !== "wishlist" && <LoanBox book={book} />}
         <SeriesField key={`${book.id}-${book.series}-${book.seriesIndex}`} book={book} />
-        {showDates && (
+        {(showStart || showEnd) && (
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm text-parchment-mute">
-              Commencé le
-              <input type="date" value={book.startedAt ?? ""} onChange={(e) => update(book.id, { startedAt: e.target.value || null })} className="field mt-1 !py-2" />
-            </label>
-            {book.status !== "en_cours" && (
-              <label className="text-sm text-parchment-mute">
-                {book.status === "lu" ? "Terminé le" : "Abandonné le"}
-                <input type="date" value={book.finishedAt ?? ""} onChange={(e) => update(book.id, { finishedAt: e.target.value || null })} className="field mt-1 !py-2" />
-              </label>
+            {showStart && (
+              <DateField
+                label="Commencé le"
+                value={book.startedAt}
+                max={book.finishedAt ?? undefined}
+                onChange={(startedAt) => update(book.id, { startedAt })}
+              />
+            )}
+            {showEnd && (
+              <DateField
+                label={book.status === "abandonne" ? "Abandonné le" : "Terminé le"}
+                value={book.finishedAt}
+                min={book.startedAt ?? undefined}
+                onChange={(finishedAt) => update(book.id, { finishedAt })}
+              />
             )}
           </div>
         )}
@@ -142,6 +150,41 @@ export function BookDetail() {
         </button>
       </div>
     </article>
+  );
+}
+
+/** Date modifiable et effaçable : sur iPhone, le sélecteur de date n'a pas toujours de bouton pour vider le champ. */
+function DateField({ label, value, min, max, onChange }: {
+  label: string;
+  value: string | null;
+  min?: string;
+  max?: string;
+  onChange: (v: string | null) => void;
+}) {
+  return (
+    <div className="text-sm text-parchment-mute">
+      <label>
+        {label}
+        <input
+          type="date"
+          value={value ?? ""}
+          min={min}
+          max={max}
+          onChange={(e) => onChange(e.target.value || null)}
+          className="field mt-1 !py-2"
+        />
+      </label>
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          aria-label={`Effacer la date (${label.toLowerCase()})`}
+          className="hit mt-1 flex items-center gap-1 text-xs text-parchment-mute hover:text-brass-light"
+        >
+          <X size={13} /> Effacer la date
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -15,7 +15,7 @@ from minibiblio_recos.engine import Liked, book_weight, profile, rank, unit
 from minibiblio_recos import evaluate as ev
 from minibiblio_recos.candidates import GoogleBooks
 from minibiblio_recos.supabase import Supabase
-from minibiblio_recos.text import CHUNK_CHARS, MAX_CHUNKS, book_chunks, core_title, isbn13, rec_key
+from minibiblio_recos.text import CHUNK_CHARS, MAX_CHUNKS, book_chunks, core_title, isbn13, rec_key, same_volumes, volume_numbers
 
 
 def v(*xs):
@@ -123,6 +123,62 @@ def test_pipeline_end_to_end_with_fakes():
     scores = {r["title"]: r["score"] for r in sb.inserted}
     assert scores["Recettes de grand-mère"] < scores["Le mage du Kremlin"]  # la cuisine (notée 1★) est repoussée
     assert sb.inserted[0]["reason"].startswith("Proche de")
+
+
+# ───────── Tomes d'une saga : jamais pris pour une autre édition ─────────
+
+def test_volume_numbers_match_the_app_rules():
+    assert volume_numbers("La chronique des Bridgerton (Tomes 3 & 4)") == (3, 4)
+    assert volume_numbers("La chronique des Bridgerton (Tomes 5 et 6)") == (5, 6)
+    assert volume_numbers("Naruto - Tome 1") == (1,)
+    assert volume_numbers("Naruto T2") == (2,)
+    assert volume_numbers("One Piece (3/72)") == (3,)
+    assert volume_numbers("Les Rois maudits, Tome II") == (2,)
+    assert volume_numbers("Harry Potter, II : Harry Potter et la chambre des secrets") == (2,)
+    for t in ("1984", "Les 4 accords toltèques", "Le livre de la jungle"):
+        assert volume_numbers(t) == (), t
+    assert core_title("Naruto, Vol. 1") == "naruto"
+    assert same_volumes("Dune", "Dune, tome 1") and not same_volumes("Dune", "Dune, tome 2")
+
+
+class SagaGB:
+    def search(self, q, max_results=20, start=0):
+        if start:
+            return []
+        return [
+            Candidate("La chronique des Bridgerton (Tomes 5 & 6)", "Julia Quinn", None, "Romance politique en Angleterre."),
+            Candidate("La chronique des Bridgerton (Tomes 3 et 4)", "Julia Quinn", None, "Romance politique en Angleterre."),
+            Candidate("Naruto - Tome 2", "Masashi Kishimoto", None, "Manga politique de ninjas."),
+            Candidate("Naruto, Vol. 1", "Masashi Kishimoto", None, "Manga politique de ninjas."),
+            Candidate("Harry Potter et la chambre des secrets", "J.K. Rowling", None, "Roman politique de sorciers."),
+            Candidate("Harry Potter à l'école des sorciers - édition collector", "J.K. Rowling", None, "Roman politique de sorciers."),
+        ]
+
+
+def test_other_tomes_of_an_owned_saga_can_be_recommended():
+    emb = FakeEmbedder()
+    books = [
+        {"id": "1", "title": "La chronique des Bridgerton (Tomes 3 & 4)", "author": "Julia Quinn", "isbn": None, "categories": [], "summary": "politique", "status": "lu", "rating": 5},
+        {"id": "2", "title": "Naruto - Tome 1", "author": "Masashi Kishimoto", "isbn": None, "categories": [], "summary": "politique", "status": "lu", "rating": 5},
+        {"id": "3", "title": "Harry Potter à l'école des sorciers", "author": "J. K. Rowling", "isbn": None, "categories": [], "summary": "politique", "status": "lu", "rating": 5},
+    ]
+    for b, vec in zip(books, emb.encode([b["summary"] for b in books])):
+        b["embedding"] = vec
+    sb = FakeSB()
+    run.recommend_user("u1", books, set(), SagaGB(), emb, sb, dry_run=False)
+    titles = {r["title"] for r in sb.inserted}
+    assert "La chronique des Bridgerton (Tomes 5 & 6)" in titles
+    assert "Naruto - Tome 2" in titles
+    assert "Harry Potter et la chambre des secrets" in titles
+    # mêmes tomes, autre édition : toujours écartés
+    assert "La chronique des Bridgerton (Tomes 3 et 4)" not in titles
+    assert "Naruto, Vol. 1" not in titles
+    assert "Harry Potter à l'école des sorciers - édition collector" not in titles
+
+
+def test_collection_books_do_not_shape_tastes():
+    assert book_weight("collection", None) == 0.0
+    assert book_weight("collection", 5) == 2.5  # une note donnée compte toujours
 
 
 # ───────── P6 : texte découpé pour être lu en entier par le modèle ─────────

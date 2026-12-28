@@ -22,6 +22,12 @@ export function buyLinks(book: Pick<Book, "title" | "author">) {
         hint: "Voir les librairies qui l'ont en stock",
         url: `https://www.parislibrairies.fr/listeliv.php?base=allbooks&mots_recherche=${qTitle}`,
       },
+      {
+        // Réseau national des librairies indépendantes ; même moteur de recherche que Paris Librairies.
+        name: "Place des Libraires",
+        hint: "Le réserver dans une librairie indépendante, partout en France",
+        url: `https://www.placedeslibraires.fr/listeliv.php?base=allbooks&mots_recherche=${qTitle}`,
+      },
     ],
   };
 }

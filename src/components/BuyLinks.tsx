@@ -18,12 +18,16 @@ export function BuyLinks({ book }: { book: Pick<Book, "isbn" | "title" | "author
       </div>
       <div className="panel p-4">
         <p className="smallcaps mb-2 flex items-center gap-2 text-brass"><MapPin size={16} /> En librairie</p>
-        {l.store.map((x) => (
-          <a key={x.name} href={x.url} target="_blank" rel="noopener noreferrer" className="hit btn-ghost inline-flex items-center gap-1.5 px-3.5 py-1.5">
-            {x.name} <ExternalLink size={14} />
-          </a>
-        ))}
-        <p className="mt-2 text-sm italic text-parchment-mute">{l.store[0].hint}</p>
+        <div className="space-y-2.5">
+          {l.store.map((x) => (
+            <div key={x.name}>
+              <a href={x.url} target="_blank" rel="noopener noreferrer" className="hit btn-ghost inline-flex items-center gap-1.5 px-3.5 py-1.5">
+                {x.name} <ExternalLink size={14} />
+              </a>
+              <p className="mt-1 text-sm italic text-parchment-mute">{x.hint}</p>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -23,7 +23,7 @@ import numpy as np
 from .candidates import Candidate, GoogleBooks, keywords
 from .engine import Liked, book_weight, profile, rank
 from .supabase import Supabase, format_vector, parse_vector
-from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key
+from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key, same_volumes
 
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"  # 384 dimensions, français OK
 # Révision figée du modèle sur Hugging Face : une mise à jour du dépôt ne change pas les vecteurs en silence.
@@ -143,15 +143,19 @@ def recommend_user(
 
     # Exclusions : livres possédés (ISBN, titre+auteur, autres éditions), recos écartées
     owned_isbn = {isbn13(b["isbn"]) for b in user_books if b["isbn"]}
-    owned_titles = {core_title(b["title"]) for b in user_books if len(core_title(b["title"])) >= 6}
-    owned_pairs = {(core_title(b["title"]), last_name(b["author"])) for b in user_books}
+    # Un autre tome d'une saga possédée n'est pas « déjà possédé » : les numéros de tome doivent concorder.
+    owned = [(core_title(b["title"]), last_name(b["author"]), b["title"]) for b in user_books]
 
     def is_new(c: Candidate) -> bool:
-        ct = core_title(c.title)
-        if isbn13(c.isbn) in owned_isbn or (ct, last_name(c.author)) in owned_pairs:
+        ct, cl = core_title(c.title), last_name(c.author)
+        if isbn13(c.isbn) in owned_isbn:
             return False
-        if any(ct == t or ct.startswith(t + " ") or f" {t} " in f" {ct} " for t in owned_titles):
-            return False
+        for t, author, full in owned:
+            same_title = (t, author) == (ct, cl) or (
+                len(t) >= 6 and (ct == t or ct.startswith(t + " ") or f" {t} " in f" {ct} ")
+            )
+            if same_title and same_volumes(c.title, full):
+                return False
         return rec_key(c.isbn, c.title, c.author) not in dismissed
 
     uniq: dict[str, Candidate] = {}

@@ -1,4 +1,4 @@
-import type { BookCandidate } from "./types";
+import type { BookCandidate, SagaHit } from "./types";
 import { cleanIsbn } from "./normalize";
 import { apiFetch, ApiRefused, isRefusal } from "./apiFetch";
 
@@ -35,4 +35,11 @@ export async function searchBooks(query: string, max = 8): Promise<BookCandidate
   }
   const data = await getJson(`/api/livres?q=${encodeURIComponent(q)}&max=${max}`);
   return (data?.books as BookCandidate[] | undefined) ?? [];
+}
+
+/** Livres d'une saga (auteur + nom de saga), avec le numéro de tome quand un catalogue le donne. */
+export async function searchSaga(name: string, author: string, index: number): Promise<SagaHit[]> {
+  const p = new URLSearchParams({ saga: name, auteur: author, tome: String(index) });
+  const data = await getJson(`/api/livres?${p}`);
+  return (data?.books as SagaHit[] | undefined) ?? [];
 }
