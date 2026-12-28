@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { Book } from "@/lib/types";
+import { isPlaceholderTome } from "@/lib/series";
 
 const LEATHERS = ["#7a2328", "#23412f", "#1e2d45", "#5b3a22", "#8a6220", "#4a1e2e", "#2f3b2a", "#6b2f1e"];
 
@@ -11,7 +12,11 @@ function hash(s: string) {
   return h >>> 0;
 }
 
+/** Cuir gris d'un tome pas encore identifié (« Naruto — Tome 7 »). */
+const PLACEHOLDER_LEATHER = "#46423e";
+
 export function spineColor(title: string) {
+  if (isPlaceholderTome({ title })) return PLACEHOLDER_LEATHER;
   return LEATHERS[hash(title) % LEATHERS.length];
 }
 

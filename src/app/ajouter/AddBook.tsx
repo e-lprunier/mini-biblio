@@ -367,8 +367,8 @@ function Preview({ candidate, onBack }: { candidate: BookCandidate; onBack: () =
     setSaving(true);
     try {
       const book = await add({ ...candidate, status, owned });
-      // La couverture file vers l'onglet où le livre est rangé, puis on ouvre sa fiche.
-      await flyToShelf(coverRef.current, status === "wishlist" ? "/wishlist" : "/");
+      // La couverture file vers l'onglet Biblio (la wishlist est dans la pièce, à gauche), puis on ouvre sa fiche.
+      await flyToShelf(coverRef.current, "/");
       notify(status === "wishlist" ? "Ajouté à ta wishlist" : "Rangé dans ta bibliothèque");
       router.push(`/livre/${book.id}`);
     } catch (e) {

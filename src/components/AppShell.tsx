@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useSyncExternalStore } from "react";
-import { Library, ScanBarcode, Sparkles, Star, UserRound, WifiOff, X } from "lucide-react";
+import { Library, ScanBarcode, Sparkles, UserRound, Users, WifiOff, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { sendRememberedInvite, useFriends } from "@/lib/friends";
 
@@ -11,7 +11,7 @@ const TABS = [
   { href: "/", label: "Biblio", Icon: Library },
   { href: "/recommandations", label: "Recos", Icon: Sparkles },
   { href: "/ajouter", label: "Scanner", Icon: ScanBarcode, main: true },
-  { href: "/wishlist", label: "Wishlist", Icon: Star },
+  { href: "/amis", label: "Amis", Icon: Users },
   { href: "/profil", label: "Profil", Icon: UserRound },
 ];
 
@@ -66,15 +66,14 @@ function useReloadOnNewVersion() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   useReloadOnNewVersion();
-  const { mode, session, error, dismissError, books, toast, dismissToast } = useLibrary();
+  const { mode, session, error, dismissError, toast, dismissToast } = useLibrary();
   const online = useOnline();
   const signedOut = mode === "cloud" && !session;
   const hideNav = path === "/connexion" || signedOut;
-  // Fiche d'un livre : l'onglet actif est celui d'où vient le livre (Wishlist ou Bibliothèque).
-  const bookId = path.startsWith("/livre/") ? decodeURIComponent(path.slice(7)) : null;
-  const section = bookId ? (books.find((b) => b.id === bookId)?.status === "wishlist" ? "/wishlist" : "/") : path;
+  // Fiche d'un livre et wishlist (rangée dans la pièce, à gauche) : onglet Biblio.
+  const section = path.startsWith("/livre/") || path.startsWith("/wishlist") ? "/" : path;
   const isActive = (href: string) => (href === "/" ? section === "/" : section.startsWith(href));
-  // Demandes d'ami reçues : pastille dorée sur l'onglet Profil.
+  // Demandes d'ami reçues : pastille dorée sur l'onglet Amis.
   const uid = mode === "cloud" ? (session?.user.id ?? null) : null;
   const incoming = useFriends(uid).list.filter((r) => r.relation === "recue").length;
   // Invitation ouverte avant d'avoir un compte : la demande part dès la connexion.
@@ -82,7 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (uid) sendRememberedInvite();
   }, [uid]);
   const badge = (href: string) =>
-    href === "/profil" && incoming > 0 ? (
+    href === "/amis" && incoming > 0 ? (
       <span
         className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brass px-1 text-[0.6rem] font-semibold leading-none text-wood-950"
         aria-label={`${incoming} demande${incoming > 1 ? "s" : ""} d'ami`}

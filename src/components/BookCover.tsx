@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Book } from "@/lib/types";
 import { spineColor } from "./Shelf";
+import { isPlaceholderTome } from "@/lib/series";
 
 /** Couverture du livre, ou plat de reliure cuir généré (aux couleurs des tranches de la pièce) si aucune image. */
 export function BookCover({
@@ -17,7 +18,7 @@ export function BookCover({
 
   return (
     <div
-      className={`@container relative aspect-[2/3] overflow-hidden rounded-[3px_8px_8px_3px] shadow-[0_12px_24px_-10px_rgba(0,0,0,0.9),inset_4px_0_6px_rgba(0,0,0,0.35)] ${showImg ? "" : "cover-leather"} ${className}`}
+      className={`@container relative aspect-[2/3] overflow-hidden rounded-[3px_8px_8px_3px] shadow-[0_12px_24px_-10px_rgba(0,0,0,0.9),inset_4px_0_6px_rgba(0,0,0,0.35)] ${showImg ? "" : "cover-leather"} ${isPlaceholderTome(book) ? "opacity-60 grayscale" : ""} ${className}`}
       style={showImg ? { background: "#2a1c12" } : { ["--leather" as string]: spineColor(book.title) }}
     >
       {showImg ? (

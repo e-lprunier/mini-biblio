@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Globe, HardDrive, Loader2, Lock, LogOut, Newspaper, Users } from "lucide-react";
+import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Globe, HardDrive, Loader2, Lock, LogOut, Star, Users } from "lucide-react";
 import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
@@ -35,8 +35,8 @@ export default function ProfilePage() {
       <LoansList />
 
       {mode === "cloud" && (
-        <nav className="grid gap-3 sm:grid-cols-2" aria-label="Amis">
-          <Link href="/profil/amis" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+        <nav className="grid gap-3 sm:grid-cols-2" aria-label="Amis et wishlist">
+          <Link href="/amis?vue=amis" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
             <Users size={20} className="shrink-0 text-brass" />
             <span className="flex-1">
               <span className="block text-parchment">Amis</span>
@@ -50,11 +50,11 @@ export default function ProfilePage() {
               </span>
             )}
           </Link>
-          <Link href="/profil/fil" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
-            <Newspaper size={20} className="shrink-0 text-brass" />
+          <Link href="/wishlist" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+            <Star size={20} className="shrink-0 text-brass" />
             <span>
-              <span className="block text-parchment">Fil de mes amis</span>
-              <span className="block text-sm text-parchment-mute">Leurs lectures du moment</span>
+              <span className="block text-parchment">Ma wishlist</span>
+              <span className="block text-sm text-parchment-mute">Les livres qui me font envie, et où les trouver</span>
             </span>
           </Link>
         </nav>
