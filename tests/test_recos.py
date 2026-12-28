@@ -572,3 +572,66 @@ def test_meme_auteur_commun(a, b, out):
 @pytest.mark.parametrize("a,b,out", _CASES["sameBook"])
 def test_meme_livre_commun(a, b, out):
     assert same_book(tuple(a), tuple(b)) == out
+
+
+# ───────── R1 : un « Pas pour moi » repousse, et trois refus d'un auteur l'écartent ─────────
+
+def test_refusals_push_the_profile_away_and_ban_an_author_refused_three_times():
+    emb = FakeEmbedder()
+    liked = [Liked("A", 2.5, v(1, 1, 0.5))]
+    refused = [
+        {"rec_key": "k1", "title": "Mission secrète", "author": "Jack Beaumont", "categories": ["Espionnage"]},
+        {"rec_key": "k2", "title": "Opération espion", "author": "Beaumont, Jack", "categories": []},
+        {"rec_key": "k3", "title": None, "author": "Jack Beaumont", "categories": None},  # ancien refus : la clé et l'auteur seulement
+        {"rec_key": "k4", "title": None, "author": None, "categories": None},
+    ]
+    neg, banned = run.refusal_signals(refused, liked, emb)
+    assert banned == {"beaumont"}
+    assert [n.title for n in neg] == ["Mission secrète", "Opération espion"]
+    # tous les refus ensemble pèsent au plus la moitié des goûts positifs
+    assert sum(n.weight for n in neg) == pytest.approx(-1.25)
+    before = profile(liked)
+    after = profile(liked + neg)
+    assert after[1] < before[1]  # moins d'espionnage
+    assert run.refusal_signals([], liked, emb) == ([], set())
+
+
+def test_refused_espionage_lowers_espionage_recos():
+    base = _rank_scores([])
+    after = _rank_scores([{"rec_key": "k", "title": "Espion infiltré", "author": "Q", "categories": ["Espionnage"]}])
+    assert after["Le Bureau des légendes"] < base["Le Bureau des légendes"]
+    # un auteur refusé trois fois n'est plus proposé
+    banned = _rank_scores([{"rec_key": f"k{i}", "title": None, "author": "Giuliano da Empoli", "categories": None} for i in range(3)])
+    assert "Le mage du Kremlin" not in banned
+
+
+def _rank_scores(refused):
+    emb, sb = FakeEmbedder(), FakeSB()
+    books = [
+        {"id": "1", "title": "Le Prince", "author": "Nicolas Machiavel", "isbn": None, "categories": [], "summary": "politique pouvoir", "status": "lu", "rating": 5},
+        {"id": "2", "title": "Le chant des espions", "author": "W", "isbn": None, "categories": [], "summary": "espion politique", "status": "lu", "rating": 4},
+    ]
+    for b, vec in zip(books, emb.encode([b["summary"] for b in books])):
+        b["embedding"] = vec
+    run.recommend_user("u1", books, set(), FakeGB(), emb, sb, dry_run=False, refused=refused)
+    return {r["title"]: r["score"] for r in sb.inserted}
+
+
+def test_main_falls_back_to_keys_when_the_dismissal_details_are_missing(monkeypatch):
+    calls = []
+
+    class OldBaseSB(FakeSB):
+        def select(self, table, columns, order="id", **filters):
+            calls.append((table, columns))
+            if table == "books":
+                return []
+            if "title" in columns:
+                raise requests.HTTPError("400")
+            return [{"user_id": "u1", "rec_key": "k"}]
+
+    monkeypatch.setattr(run, "Supabase", OldBaseSB)
+    monkeypatch.setattr(run, "GoogleBooks", lambda: FakeGB())
+    monkeypatch.setattr(run, "Embedder", FakeEmbedder)
+    monkeypatch.setattr(sys, "argv", ["run", "--dry-run"])
+    run.main()
+    assert calls[-1] == ("rec_dismissed", "user_id,rec_key")

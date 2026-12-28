@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import numpy as np
+import requests
 
 from .candidates import Candidate, GoogleBooks, keywords
 from .engine import Liked, book_weight, profile, rank
@@ -128,14 +129,45 @@ def candidates_for(user_books: list[dict], gb: GoogleBooks, n_favorites: int = 8
     return found
 
 
+# Un auteur écarté autant de fois n'est plus proposé (même règle que l'application, src/lib/recoSignals.ts).
+AUTHOR_REFUSALS_MAX = 3
+
+
+def refusal_signals(refused: list[dict], liked: list[Liked], emb: Embedder) -> tuple[list[Liked], set[str]]:
+    """Les « Pas pour moi » : des vecteurs qui repoussent le profil, et les auteurs à ne plus proposer.
+
+    Le résumé du livre écarté n'est pas gardé : on vectorise son titre, son auteur et ses thèmes. Tous les refus
+    ensemble pèsent au plus la moitié des goûts positifs, pour qu'une série de refus ne retourne pas le profil."""
+    known = [r for r in refused if r.get("title")]
+    authors = Counter(last_name(r["author"]) for r in refused if r.get("author"))
+    banned = {a for a, n in authors.items() if a and n >= AUTHOR_REFUSALS_MAX}
+    if not known:
+        return [], banned
+    pos = sum(l.weight for l in liked if l.weight > 0)
+    w = -min(1.0, 0.5 * pos / len(known))
+    keys = [f"refus|{r['rec_key']}" for r in known]
+    vecs = emb.embed_cached(keys, [book_chunks(r["title"], r.get("author") or "", r.get("categories") or [], None) for r in known])
+    return [Liked(r["title"], w, vec) for r, vec in zip(known, vecs)], banned
+
+
 def recommend_user(
-    uid: str, user_books: list[dict], dismissed: set[str], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool, now: str | None = None
+    uid: str,
+    user_books: list[dict],
+    dismissed: set[str],
+    gb: GoogleBooks,
+    emb: Embedder,
+    sb: Supabase,
+    dry_run: bool,
+    now: str | None = None,
+    refused: list[dict] | None = None,
 ) -> int:
     liked = [
         Liked(b["title"], book_weight(b["status"], b["rating"]), np.asarray(b["embedding"], dtype=np.float32))
         for b in user_books
         if b.get("embedding") is not None and book_weight(b["status"], b["rating"]) != 0
     ]
+    negatives, banned_authors = refusal_signals(refused or [], liked, emb)
+    liked += negatives
     prof = profile(liked)
     if prof is None:
         log.info("  pas assez de signal (aucun livre apprécié)")
@@ -147,7 +179,7 @@ def recommend_user(
     owned = [(title_key(b["title"]), b) for b in user_books]
 
     def is_new(c: Candidate) -> bool:
-        if isbn13(c.isbn) in owned_isbn:
+        if isbn13(c.isbn) in owned_isbn or last_name(c.author) in banned_authors:
             return False
         ct = title_key(c.title)
         for t, b in owned:
@@ -221,15 +253,22 @@ def main() -> None:
     embed_books(sb, emb, books, args.dry_run)
 
     dismissed: dict[str, set[str]] = defaultdict(set)
-    for d in sb.select("rec_dismissed", "user_id,rec_key", order="user_id,rec_key"):
+    refused: dict[str, list[dict]] = defaultdict(list)
+    try:
+        rows = sb.select("rec_dismissed", "user_id,rec_key,title,author,categories", order="user_id,rec_key")
+    except requests.HTTPError:
+        # Base pas encore migrée (0013) : les clés seules, qui masquent sans repousser.
+        rows = sb.select("rec_dismissed", "user_id,rec_key", order="user_id,rec_key")
+    for d in rows:
         dismissed[d["user_id"]].add(d["rec_key"])
+        refused[d["user_id"]].append(d)
 
     by_user: dict[str, list[dict]] = defaultdict(list)
     for b in books:
         by_user[b["user_id"]].append(b)
 
     users = {uid: ub for uid, ub in by_user.items() if not args.user or uid == args.user}
-    total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run)
+    total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run, refused)
 
     log.info("Terminé : %d recommandations, %d appels Google Books, %.0f s", total, gb.calls, time.time() - t0)
     if failed:
@@ -245,7 +284,13 @@ def describe_error(e: BaseException) -> str:
 
 
 def recommend_all(
-    by_user: dict[str, list[dict]], dismissed: dict[str, set[str]], gb: GoogleBooks, emb: Embedder, sb: Supabase, dry_run: bool
+    by_user: dict[str, list[dict]],
+    dismissed: dict[str, set[str]],
+    gb: GoogleBooks,
+    emb: Embedder,
+    sb: Supabase,
+    dry_run: bool,
+    refused: dict[str, list[dict]] | None = None,
 ) -> tuple[int, list[str]]:
     """Traite chaque lecteur indépendamment : une erreur (réseau, quota, base) n'empêche pas les suivants."""
     now = datetime.now(timezone.utc).isoformat()
@@ -253,7 +298,7 @@ def recommend_all(
     for uid, ub in by_user.items():
         log.info("Lecteur %s… (%d livres)", uid[:8], len(ub))
         try:
-            total += recommend_user(uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now)
+            total += recommend_user(uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now, (refused or {}).get(uid, []))
         except Exception as e:
             # Pas de log.exception : la trace complète afficherait l'URL de la requête (voir describe_error).
             log.error("  échec pour ce lecteur (%s) : ses recommandations précédentes sont conservées", describe_error(e))
