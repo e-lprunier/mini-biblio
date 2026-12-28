@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0010), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0011), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -120,16 +120,17 @@ test("fil : commencé, terminé avec la note, un seul événement par jour, jama
   await as("bob", "update public.books set status = 'en_cours' where id = $1", [id]);
   await as("bob", "update public.books set status = 'lu' where id = $1", [id]);
   await as("bob", "update public.books set rating = 4.5 where id = $1", [id]);
-  const feed = await as("alice", "select * from public.friend_feed()");
+  // « a ajouté » (0011) : le livre de départ de bob, ajouté « À lire » ; testé à part
+  const feed = await as("alice", "select * from public.friend_feed() where kind <> 'ajoute'");
   assert.deepEqual(feed.map((e) => [e.kind, e.username, e.rating === null ? null : Number(e.rating)]).sort(), [
     ["commence", "bob", null],
     ["termine", "bob", 4.5],
   ]);
   assert.ok(!JSON.stringify(feed).includes("avis secret"));
   assert.equal((await as("carol", "select * from public.friend_feed()")).length, 0);
-  assert.equal((await as("carol", "select * from public.activity")).length, 0);
+  assert.equal((await as("carol", "select * from public.activity where user_id <> $1", [ids.carol])).length, 0); // les siens seulement
   // pagination
-  const page2 = await as("alice", "select * from public.friend_feed($1, 1)", [Math.min(...feed.map((e) => Number(e.id)))]);
+  const page2 = await as("alice", "select * from public.friend_feed($1, 1) where kind <> 'ajoute'", [Math.min(...feed.map((e) => Number(e.id)))]);
   assert.equal(page2.length, 0);
 });
 
@@ -309,6 +310,31 @@ test("« Dans ma collection » : statut accepté, jamais dans le fil", async () 
   await as("eve", "update public.books set status = 'collection' where id = $1", [id]);
   assert.equal((await as("eve", "select count(*)::int n from public.books where status = 'collection'"))[0].n, 2);
   assert.equal((await admin("select count(*)::int n from public.activity where user_id = $1", [ids.eve]))[0].n, before);
+});
+
+test("la migration 0011 est rejouable", async () => {
+  await db.exec(load("0011_fil_ajouts.sql"));
+});
+
+test("fil : « a ajouté un livre » (À lire, ou wishlist achetée), avec l'id du livre ; rien pour la collection", async () => {
+  await as("eve", "insert into public.books (title, author, status) values ('Nouveau livre', 'E', 'pile')");
+  await as("eve", "insert into public.books (title, author, status) values ('Rêve', 'E', 'wishlist')");
+  const [{ id: reve }] = await as("eve", "select id from public.books where title = 'Rêve'");
+  await as("eve", "update public.books set status = 'pile' where id = $1", [reve]);
+  await as("eve", "insert into public.books (title, author, status) values ('Objet', 'E', 'collection')");
+  const feed = await as("dan", "select kind, title, book_id from public.friend_activity() where kind = 'ajoute'");
+  assert.deepEqual(feed.map((e) => e.title).filter((t) => t !== "Livre de eve").sort(), ["Nouveau livre", "Rêve"]);
+  assert.ok(!feed.some((e) => e.title === "Objet"));
+  const [{ id: nouveau }] = await as("eve", "select id from public.books where title = 'Nouveau livre'");
+  assert.ok(feed.some((e) => e.book_id === nouveau));
+  // le livre est lisible par l'ami depuis le fil
+  assert.equal((await as("dan", "select title from public.books where id = $1", [nouveau]))[0].title, "Nouveau livre");
+  assert.equal((await as("carol", "select * from public.friend_activity() where kind = 'ajoute'")).length, 0);
+  await assert.rejects(as(null, "select * from public.friend_activity()"));
+  // un lot de plus de 3 livres « À lire » (ajout de tomes en masse côté import) ne crée rien
+  const before = (await admin("select count(*)::int n from public.activity where kind = 'ajoute'"))[0].n;
+  await as("eve", "insert into public.books (title, status) select 'Lot ' || g, 'pile' from generate_series(1, 4) g");
+  assert.equal((await admin("select count(*)::int n from public.activity where kind = 'ajoute'"))[0].n, before);
 });
 
 test("photo de profil : seulement son dossier, seulement par set_my_avatar", async () => {

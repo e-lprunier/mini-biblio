@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { Check, Plus, Search } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Check, Layers, Loader2, Plus, Search } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { groupSagas, type Saga } from "@/lib/series";
 import { nextIndex, refuseGuess, useNextTomes, type NextTome } from "@/lib/sagaCheck";
-import { statusLabel, type BookCandidate } from "@/lib/types";
+import { STATUSES, statusLabel, type BookCandidate, type Status } from "@/lib/types";
+import { addTomes, MAX_TOMES, tomesToAdd, type TomesProgress } from "@/lib/addTomes";
+import { searchSaga } from "@/lib/lookup";
 import { BookCover } from "@/components/BookCover";
 import { Loading } from "@/components/ClassicLibrary";
 import { EmptyState } from "@/components/EmptyState";
@@ -78,6 +80,8 @@ function SagaCard({ saga, next }: { saga: Saga; next: NextTome | "recherche" | u
       )}
 
       <NextBlock saga={saga} next={next} />
+
+      <AddTomes saga={saga} />
     </section>
   );
 }
@@ -210,6 +214,153 @@ function ManualTome({ saga, index, onAdd }: { saga: Saga; index: number; onAdd: 
       <button disabled={!title.trim() || busy} className="btn-brass shrink-0 px-3 py-1.5 text-sm disabled:opacity-40">
         Ajouter
       </button>
+    </form>
+  );
+}
+
+const BULK_STATUSES: Status[] = ["wishlist", "pile", "lu", "collection"];
+
+/** « Ajouter les tomes… » : une plage de tomes, un statut commun ; chaque tome est cherché dans les catalogues,
+ *  ceux qu'on ne trouve pas sont créés « {Saga} — Tome N » (couverture grisée), ceux déjà là sont sautés. */
+function AddTomes({ saga }: { saga: Saga }) {
+  const { books, add, update, reportError } = useLibrary();
+  const have = saga.tomes.map((t) => t.index);
+  const firstMissing = (() => {
+    for (let n = 1; ; n++) if (!have.some((h) => Math.floor(h) === n)) return n;
+  })();
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState(String(firstMissing));
+  const [to, setTo] = useState(String(Math.max(firstMissing, Math.floor(saga.last) + 1)));
+  const [status, setStatus] = useState<Status>("wishlist");
+  const [progress, setProgress] = useState<TomesProgress | null>(null);
+  const [running, setRunning] = useState(false);
+  const abort = useRef<AbortController | null>(null);
+
+  const plan = tomesToAdd(Number(from) || 1, Number(to) || 1, have);
+
+  async function run() {
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setRunning(true);
+    setProgress({ total: plan.indices.length, done: 0, current: plan.indices[0] ?? null, found: 0, placeholders: 0, searchStopped: false });
+    try {
+      await addTomes({
+        saga,
+        indices: plan.indices,
+        books,
+        signal: ctrl.signal,
+        search: (n) => searchSaga(saga.name, saga.author, n),
+        save: async (book, n) => {
+          const b = await add({ ...book, status, owned: status !== "wishlist" });
+          await update(b.id, { series: saga.name, seriesIndex: n });
+        },
+        onProgress: setProgress,
+      });
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : "Ajout impossible pour l'instant.");
+    } finally {
+      setRunning(false);
+      abort.current = null;
+    }
+  }
+
+  if (!open)
+    return (
+      <button onClick={() => setOpen(true)} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-sm">
+        <Layers size={15} /> Ajouter les tomes…
+      </button>
+    );
+
+  if (progress) {
+    const finished = !running;
+    return (
+      <div className="space-y-2 rounded-lg bg-black/20 p-3 ring-1 ring-brass/20" aria-live="polite">
+        <div className="h-1.5 overflow-hidden rounded-full bg-black/40" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
+          <div className="h-full bg-brass transition-[width]" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 100}%` }} />
+        </div>
+        {finished ? (
+          <p className="flex items-start gap-1.5 text-sm text-brass-light">
+            <Check size={15} className="mt-0.5 shrink-0" />
+            <span>
+              {progress.done} tome{progress.done > 1 ? "s" : ""} ajouté{progress.done > 1 ? "s" : ""} ({statusLabel(status)})
+              {progress.found ? ` : ${progress.found} trouvé${progress.found > 1 ? "s" : ""} dans les catalogues` : ""}
+              {progress.placeholders
+                ? `${progress.found ? "," : " :"} ${progress.placeholders} à compléter (couverture grise)`
+                : ""}
+              .{progress.done < progress.total ? ` ${progress.total - progress.done} non ajouté${progress.total - progress.done > 1 ? "s" : ""}.` : ""}
+            </span>
+          </p>
+        ) : (
+          <p className="flex items-center gap-1.5 text-sm text-parchment-dim">
+            <Loader2 size={15} className="animate-spin text-brass" />
+            Tome {progress.current ?? "…"} ({progress.done + 1} sur {progress.total}) : recherche dans les catalogues…
+          </p>
+        )}
+        {progress.searchStopped && (
+          <p className="text-xs italic text-parchment-mute">Trop de recherches d&apos;un coup : les derniers tomes ont été créés sans les catalogues.</p>
+        )}
+        {finished ? (
+          <button
+            onClick={() => {
+              setProgress(null);
+              setOpen(false);
+            }}
+            className="btn-ghost px-3 py-1.5 text-sm"
+          >
+            Fermer
+          </button>
+        ) : (
+          <button onClick={() => abort.current?.abort()} className="btn-ghost px-3 py-1.5 text-sm text-parchment-mute">
+            Arrêter
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="space-y-3 rounded-lg bg-black/20 p-3 ring-1 ring-brass/20"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (plan.indices.length) run();
+      }}
+    >
+      <p className="smallcaps text-xs text-brass">Ajouter les tomes</p>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-parchment-dim">
+        <label className="flex items-center gap-2 whitespace-nowrap">
+          Du tome
+          <input type="number" inputMode="numeric" min={1} max={999} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Premier tome" className="field w-16 py-1.5 text-sm" />
+        </label>
+        <label className="flex items-center gap-2 whitespace-nowrap">
+          au tome
+          <input type="number" inputMode="numeric" min={1} max={999} value={to} onChange={(e) => setTo(e.target.value)} aria-label="Dernier tome" className="field w-16 py-1.5 text-sm" />
+        </label>
+      </div>
+      <label className="flex flex-wrap items-center gap-2 text-sm text-parchment-dim">
+        Statut
+        <select value={status} onChange={(e) => setStatus(e.target.value as Status)} className="field w-auto py-1.5 text-sm">
+          {STATUSES.filter((s) => BULK_STATUSES.includes(s.id)).map((s) => (
+            <option key={s.id} value={s.id}>{s.label}</option>
+          ))}
+        </select>
+      </label>
+      <p className="text-xs text-parchment-mute">
+        {plan.indices.length
+          ? `${plan.indices.length} tome${plan.indices.length > 1 ? "s" : ""} à ajouter`
+          : "Aucun tome à ajouter"}
+        {plan.present.length ? ` · déjà là : ${plan.present.join(", ")}` : ""}
+        {plan.capped ? ` · ${MAX_TOMES} au plus par ajout` : ""}. Chaque tome est cherché dans les catalogues ; sinon il est créé
+        « {saga.name} — Tome N », à compléter.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button disabled={!plan.indices.length} className="btn-brass px-4 py-1.5 text-sm disabled:opacity-40">
+          Ajouter {plan.indices.length > 1 ? `${plan.indices.length} tomes` : plan.indices.length ? "le tome" : ""}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn-ghost px-3 py-1.5 text-sm text-parchment-mute">
+          Annuler
+        </button>
+      </div>
     </form>
   );
 }

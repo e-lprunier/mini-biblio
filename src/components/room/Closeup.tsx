@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import type { Book } from "@/lib/types";
 import { Shelf } from "@/components/Shelf";
@@ -50,6 +51,9 @@ export function Closeup({
               rayon.
             </p>
             <Shelf books={wishlist} variant="wishlist" onPick={onPick} />
+            <Link href="/wishlist" className="hit block px-1 pt-1 text-sm text-brass underline-offset-4 hover:underline">
+              La liste, et où les trouver en librairie →
+            </Link>
           </div>
         ) : (
           <p className="py-16 text-center italic text-parchment-mute">

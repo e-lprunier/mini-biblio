@@ -2,6 +2,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { isCloud, supabase } from "./supabase";
+import { BOOK_COLUMNS, fromRow, type Row as BookRow } from "./repo";
+import type { Book } from "./types";
 
 /** Mes relations, telles que les renvoie la fonction SQL my_friends() (migration 0005). */
 export type Relation = {
@@ -15,7 +17,9 @@ export type Relation = {
 
 export type FeedItem = {
   id: number;
-  kind: "commence" | "termine" | "wishlist";
+  kind: "commence" | "termine" | "wishlist" | "ajoute";
+  /** Livre concerné, pour ouvrir sa fiche (null tant que la migration 0011 n'est pas passée). */
+  bookId: string | null;
   title: string;
   author: string;
   coverUrl: string | null;
@@ -132,15 +136,25 @@ export async function usernameAvailable(u: string) {
   return call<"libre" | "pris" | "invalide" | "actuel">("username_available", { p_username: u });
 }
 
+/** Un livre d'un ami, pour sa fiche en lecture seule (la RLS ne laisse lire que ceux des amis et des profils publics). */
+export async function loadFriendBook(id: string): Promise<Book | null> {
+  const { data, error } = await supabase().from("books").select(BOOK_COLUMNS).eq("id", id).maybeSingle();
+  if (error) throw new Error(message(error, "Livre introuvable"));
+  return data ? fromRow(data as BookRow) : null;
+}
+
 export async function loadFeed(before: number | null, limit = 20): Promise<FeedItem[]> {
   type Row = {
     id: number; kind: FeedItem["kind"]; title: string; author: string; cover_url: string | null; rating: number | string | null;
-    created_at: string; username: string; display_name: string; avatar_url: string | null;
+    created_at: string; username: string; display_name: string; avatar_url: string | null; book_id?: string | null;
   };
-  const rows = await call<Row[]>("friend_feed", { p_before: before, p_limit: limit });
+  // friend_activity (0011) donne aussi l'id du livre ; friend_feed en secours si la migration n'est pas encore passée.
+  const args = { p_before: before, p_limit: limit };
+  const rows = await call<Row[]>("friend_activity", args).catch(() => call<Row[]>("friend_feed", args));
   return (rows ?? []).map((r) => ({
     id: Number(r.id),
     kind: r.kind,
+    bookId: r.book_id ?? null,
     title: r.title,
     author: r.author,
     coverUrl: r.cover_url,

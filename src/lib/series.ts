@@ -180,3 +180,8 @@ export function pickNext<T extends Hit>(
     .sort((a, b) => (a.publishedYear ?? 0) - (b.publishedYear ?? 0));
   return guess.length ? { book: guess[0], sure: false } : null;
 }
+
+/** Tome qu'aucun catalogue ne connaît (« Ajouter les tomes… ») : « {Saga} — Tome N », couverture grisée, à compléter. */
+export const placeholderTitle = (saga: string, n: number) => `${saga} — Tome ${n}`;
+const PLACEHOLDER = / — Tome \d+$/;
+export const isPlaceholderTome = (b: { title: string; coverUrl?: string | null }) => !b.coverUrl && PLACEHOLDER.test(b.title);

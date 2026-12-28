@@ -1,6 +1,6 @@
-/** Moment signature : la couverture d'un livre ajouté file vers l'onglet où il est rangé (< 600 ms).
+/** Moment signature : la couverture d'un livre ajouté file vers l'onglet Biblio (< 600 ms).
     Rien ne bouge si le lecteur a demandé moins d'animations, ou si l'onglet n'est pas visible. */
-export async function flyToShelf(from: HTMLElement | null, tab: "/" | "/wishlist"): Promise<void> {
+export async function flyToShelf(from: HTMLElement | null, tab: "/"): Promise<void> {
   if (!from || typeof window === "undefined") return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const target = [...document.querySelectorAll<HTMLElement>(`[data-shelf-target="${tab}"]`)].find((el) => el.getClientRects().length && el.offsetParent);
