@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles, Trash2, X } from "lucide-react";
 import { lookupIsbn, searchBooks } from "@/lib/lookup";
-import { findMatch } from "@/lib/normalize";
+import { findSure } from "@/lib/normalize";
 import type { Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
@@ -249,7 +249,7 @@ function Enrich({ book, onPatch }: { book: Book; onPatch: (p: Partial<Book>) => 
       found = book.isbn ? await lookupIsbn(book.isbn) : null;
       if (!found) {
         const results = await searchBooks(`${book.title} ${book.author}`, 6);
-        found = results.find((r) => findMatch(r, [book])) ?? null;
+        found = results.find((r) => findSure(r, [book])) ?? null;
       }
     } catch {
       return setState("idle"); // refus de l'API : le message s'affiche en haut, on pourra réessayer

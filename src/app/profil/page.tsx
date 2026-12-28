@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Globe, HardDrive, Loader2, Lock, LogOut, Star, Users } from "lucide-react";
 import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
+import { findDuplicates } from "@/lib/normalize";
 import { isCloud, supabase } from "@/lib/supabase";
 import { Stats } from "@/components/Stats";
 import { ReadingGoal } from "@/components/ReadingGoal";
@@ -19,6 +20,7 @@ export default function ProfilePage() {
   const friends = useFriends(mode === "cloud" ? (session?.user.id ?? null) : null).list;
   const incoming = friends.filter((r) => r.relation === "recue").length;
   const count = friends.filter((r) => r.relation === "ami").length;
+  const duplicates = useMemo(() => findDuplicates(books).length, [books]);
 
   return (
     <div className="rise mx-auto max-w-2xl space-y-8">
@@ -60,7 +62,7 @@ export default function ProfilePage() {
         </nav>
       )}
 
-      <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan et import">
+      <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan, sagas, doublons et import">
         <Link href="/bilan" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
           <CalendarHeart size={20} className="shrink-0 text-brass" />
           <span>
@@ -74,6 +76,16 @@ export default function ProfilePage() {
             <span className="block text-parchment">Mes sagas</span>
             <span className="block text-sm text-parchment-mute">Les séries en cours et leur tome suivant</span>
           </span>
+        </Link>
+        <Link href="/profil/doublons" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+          <Copy size={20} className="shrink-0 text-brass" />
+          <span className="flex-1">
+            <span className="block text-parchment">Doublons</span>
+            <span className="block text-sm text-parchment-mute">
+              {duplicates ? "Des livres en plusieurs fiches, à fusionner" : "Un livre, une fiche : rien à fusionner"}
+            </span>
+          </span>
+          {duplicates > 0 && <span className="rounded-full bg-brass px-2 py-0.5 text-xs font-semibold text-wood-950">{duplicates}</span>}
         </Link>
         <Link href="/importer" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
           <FileUp size={20} className="shrink-0 text-brass" />

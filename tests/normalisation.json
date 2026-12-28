@@ -1,0 +1,61 @@
+{
+  "_doc": "Cas communs à l'app (src/lib/normalize.ts) et au moteur de recos (recos/minibiblio_recos/text.py). Les deux suites de tests lisent ce fichier.",
+  "normalize": [
+    ["L’étendard sanglant est levé", "l etendard sanglant est leve"],
+    ["L'étendard sanglant est levé", "l etendard sanglant est leve"],
+    ["« Cœur » — vif…", "coeur vif"],
+    ["Ærø", "aero"],
+    ["ﬁn de partie", "fin de partie"],
+    ["Straße", "strasse"],
+    ["  Hello   WORLD!! ", "hello world"],
+    ["Mémoires d‘outre‑tombe", "memoires d outre tombe"],
+    ["L\u0301e\u0300", "le"],
+    ["", ""]
+  ],
+  "titleKey": [
+    ["L’étendard sanglant est levé", "etendard sanglant est leve"],
+    ["L'étendard sanglant est levé", "etendard sanglant est leve"],
+    ["Les Misérables", "miserables"],
+    ["The Hobbit", "hobbit"],
+    ["Le Petit Prince", "petit prince"],
+    ["Naruto - Tome 2", "naruto"],
+    ["Bleus, Blancs, Rouges Tome 1", "bleus blancs rouges"],
+    ["Bleus, Blancs, Rouges — Tome 1", "bleus blancs rouges"],
+    ["La crise, et après ? : essai", "crise et apres"],
+    ["L'Étranger", "etranger"],
+    ["Dune — Édition collector", "dune"],
+    ["Un", "un"],
+    ["Le Comte de Monte-Cristo", "comte de monte cristo"]
+  ],
+  "sagaKey": [
+    ["Les Rougon-Macquart", "rougon macquart"],
+    ["Rougon-Macquart", "rougon macquart"],
+    ["Bleus, Blancs, Rouges", "bleus blancs rouges"],
+    ["Bleus, blancs, rouges", "bleus blancs rouges"],
+    ["Le Seigneur des anneaux", "seigneur des anneaux"],
+    ["Harry Potter", "harry potter"]
+  ],
+  "sameAuthor": [
+    ["Hugo, Victor", "Victor Hugo", true],
+    ["J.K. Rowling", "Rowling, J. K.", true],
+    ["Benjamin Dierstein", "Dierstein", true],
+    ["Victor Hugo", "Émile Zola", false],
+    ["Albert Camus", "", true],
+    ["Jean de La Fontaine", "La Fontaine, Jean de", true],
+    ["Anne de Kerangal", "Maylis de Kerangal", true],
+    ["Marie de France", "Anatole France", true],
+    ["Jean Dupont", "Jean Martin", false]
+  ],
+  "sameBook": [
+    [["L’étendard sanglant est levé", "Benjamin Dierstein", null], ["L'étendard sanglant est levé", "Benjamin Dierstein", "9782073117823"], "edition"],
+    [["Les Misérables", "Victor Hugo", null], ["Misérables", "Hugo, Victor", null], "edition"],
+    [["Les Misérable", "Victor Hugo", null], ["Les Misérables", "Victor Hugo", null], "maybe"],
+    [["Naruto - Tome 1", "Masashi Kishimoto", null], ["Naruto - Tome 2", "Masashi Kishimoto", null], null],
+    [["La chronique des Bridgerton (Tomes 3 & 4)", "Julia Quinn", null], ["La chronique des Bridgerton (Tomes 5 & 6)", "Julia Quinn", null], null],
+    [["Bleus, Blancs, Rouges Tome 1", "Benjamin Dierstein", null], ["Bleus, Blancs, Rouges — Tome 1", "Benjamin Dierstein", null], "edition"],
+    [["Dune", "Frank Herbert", "9782221252055"], ["Le Messie de Dune", "Frank Herbert", "9782221252062"], null],
+    [["Les tueurs de la République", "Vincent Nouzille", "9782213671765"], ["Autre titre", "Autre auteur", "9782213671765"], "exact"],
+    [["L'Étranger", "Albert Camus", null], ["L'Étranger", "Camus", null], "edition"],
+    [["Le Comte de Monte-Cristo", "Alexandre Dumas", null], ["Le Comte de Monte-Cristo", "Auguste Maquet", null], null]
+  ]
+}

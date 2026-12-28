@@ -1,7 +1,8 @@
 /* Lancer : npm run test:unit */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMatch, sameVolumes, volumeNumbers } from "./normalize";
+import { readFileSync } from "node:fs";
+import { findDuplicates, findMatch, normalize, sagaKey, sameAuthor, sameBook, sameVolumes, titleKey, volumeNumbers } from "./normalize";
 import type { Book } from "./types";
 
 const book = (title: string, author: string, o: Partial<Book> = {}): Book => ({
@@ -59,4 +60,45 @@ test("un titre sans numéro ne vaut que pour le tome 1", () => {
   // l'ISBN identique reste prioritaire
   const owned = [book("Naruto - Tome 1", "Masashi Kishimoto", { isbn: "9782505046294" })];
   assert.equal(findMatch(cand("Naruto vol 1", "Kishimoto", "9782505046294"), owned)?.kind, "exact");
+});
+
+/* Cas communs avec le moteur de recos Python : tests/normalisation.json */
+const cases = JSON.parse(readFileSync(new URL("../../tests/normalisation.json", import.meta.url), "utf8"));
+
+test("normalisation commune : normalize, titleKey, sagaKey", () => {
+  for (const [input, out] of cases.normalize) assert.equal(normalize(input), out, input);
+  for (const [input, out] of cases.titleKey) assert.equal(titleKey(input), out, input);
+  for (const [input, out] of cases.sagaKey) assert.equal(sagaKey(input), out, input);
+});
+
+test("normalisation commune : même auteur, même livre", () => {
+  for (const [a, b, out] of cases.sameAuthor) {
+    assert.equal(sameAuthor(a, b), out, `${a} / ${b}`);
+    assert.equal(sameAuthor(b, a), out, `${b} / ${a}`);
+  }
+  for (const [[t1, a1, i1], [t2, a2, i2], out] of cases.sameBook) {
+    assert.equal(sameBook({ title: t1, author: a1, isbn: i1 }, { title: t2, author: a2, isbn: i2 }), out, `${t1} / ${t2}`);
+  }
+});
+
+test("le doublon réel : « L’étendard » (apostrophe typographique) est reconnu", () => {
+  const owned = [book("L'étendard sanglant est levé", "Benjamin Dierstein", { isbn: "9782073117823" })];
+  assert.equal(findMatch(cand("L’étendard sanglant est levé", "Benjamin Dierstein"), owned)?.kind, "edition");
+  assert.equal(findMatch(cand("L'etendard sanglant est leve", "Dierstein, Benjamin"), owned)?.kind, "edition");
+  // un doute n'est jamais tranché en silence : il est signalé comme tel
+  assert.equal(findMatch(cand("L'étendard sanglant est lever", "Benjamin Dierstein"), owned)?.kind, "maybe");
+  assert.equal(findMatch(cand("La Cour des mirages", "Benjamin Dierstein"), owned), null);
+});
+
+test("doublons : groupes, le plus sûr d'abord", () => {
+  const books = [
+    book("L'étendard sanglant est levé", "Benjamin Dierstein", { id: "a", isbn: "9782073117823" }),
+    book("L’étendard sanglant est levé", "Benjamin Dierstein", { id: "b" }),
+    book("Les tueurs de la République", "Vincent Nouzille", { id: "c", isbn: "9782213671765" }),
+    book("Les tueurs de la République — Assassinats", "Vincent Nouzille", { id: "d", isbn: "9782213671765" }),
+    book("Naruto - Tome 1", "Masashi Kishimoto", { id: "e" }),
+    book("Naruto - Tome 2", "Masashi Kishimoto", { id: "f" }),
+  ];
+  const groups = findDuplicates(books);
+  assert.deepEqual(groups.map((g) => [g.kind, g.books.map((b) => b.id)]), [["exact", ["c", "d"]], ["edition", ["a", "b"]]]);
 });

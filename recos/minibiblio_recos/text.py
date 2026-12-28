@@ -6,10 +6,29 @@ import re
 import unicodedata
 
 
+# Copie exacte de la normalisation de l'app (src/lib/normalize.ts) ; cas communs : tests/normalisation.json.
+_LIGATURES = {"œ": "oe", "æ": "ae", "ß": "ss", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i"}
+_LIGATURE_RE = re.compile("[" + "".join(_LIGATURES) + "]")
+
+
 def normalize(s: str | None) -> str:
-    s = unicodedata.normalize("NFD", s or "")
-    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
-    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    """Minuscules, sans accents, ligatures dépliées (œ → oe), toute ponctuation remplacée par un espace."""
+    s = unicodedata.normalize("NFKD", s or "").lower()
+    s = _LIGATURE_RE.sub(lambda m: _LIGATURES[m.group(0)], s)
+    s = "".join(c for c in s if not unicodedata.category(c).startswith("M"))
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+_LEADING_ARTICLE = re.compile(r"^(?:le|la|les|l|un|une|des|du|the|a|an) (?=\S)")
+
+
+def _drop_article(n: str) -> str:
+    return _LEADING_ARTICLE.sub("", n, count=1)
+
+
+def saga_key(name: str | None) -> str:
+    """« Les Rougon-Macquart » = « rougon macquart »."""
+    return _drop_article(normalize(name))
 
 
 _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
@@ -70,6 +89,73 @@ def core_title(title: str) -> str:
     for pattern in (_VOLUME, _OF_TOTAL, _ROMAN_AFTER_COMMA):
         head = pattern.sub(" ", head)
     return normalize(head)
+
+
+def title_key(title: str | None) -> str:
+    """Comme `titleKey` côté app : sans sous-titre, sans numéro de tome, sans article en tête."""
+    return _drop_article(core_title(title or ""))
+
+
+_PARTICLES = {"de", "du", "des", "van", "von", "der", "den", "del", "della", "da", "di", "le", "la", "les", "and", "et"}
+
+
+def _surnames(author: str) -> set[str]:
+    out: set[str] = set()
+    for part in re.split(r"[,;&/]| et | and ", author or ""):
+        words = [w for w in normalize(part).split() if len(w) > 2 and w not in _PARTICLES]
+        if words:
+            out.add(words[-1])
+    return out
+
+
+def same_author(a: str | None, b: str | None) -> bool:
+    """« Hugo, Victor » = « Victor Hugo » ; un auteur inconnu ne contredit rien."""
+    wa, wb = _surnames(a or ""), _surnames(b or "")
+    return not wa or not wb or bool(wa & wb)
+
+
+def edit_distance(a: str, b: str, max_d: int = 3) -> int:
+    if abs(len(a) - len(b)) > max_d:
+        return max_d + 1
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i]
+        for j in range(1, len(b) + 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1])))
+        if min(cur) > max_d:
+            return max_d + 1
+        prev = cur
+    return prev[len(b)]
+
+
+def similar_titles(a: str, b: str) -> bool:
+    ka, kb = title_key(a), title_key(b)
+    if not ka or not kb or ka == kb:
+        return bool(ka) and ka == kb
+    short = min(len(ka), len(kb))
+    if short >= 8 and edit_distance(ka, kb, 3) <= max(1, short // 12):
+        return True
+    wa = {w for w in ka.split() if len(w) > 2}
+    wb = {w for w in kb.split() if len(w) > 2}
+    if len(wa) < 2 or len(wb) < 2:
+        return False
+    common = len(wa & wb)
+    return common >= 2 and common / min(len(wa), len(wb)) >= 0.99
+
+
+def same_book(a: tuple, b: tuple) -> str | None:
+    """(titre, auteur, isbn) × 2 → "exact", "edition", "maybe" ou None, comme `sameBook` côté app."""
+    (ta, aa, ia), (tb, ab, ib) = a, b
+    x = isbn13(ia)
+    if x and x == isbn13(ib):
+        return "exact"
+    ka, kb = title_key(ta), title_key(tb)
+    if not ka or not kb or not same_volumes(ta, tb) or not same_author(aa, ab):
+        return None
+    prefix = len(ka) > 6 and len(kb) > 6 and (ka.startswith(kb + " ") or kb.startswith(ka + " "))
+    if ka == kb or prefix:
+        return "edition"
+    return "maybe" if similar_titles(ta, tb) else None
 
 
 def last_name(author: str) -> str:

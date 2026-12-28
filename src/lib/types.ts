@@ -60,7 +60,7 @@ export type SagaHit = BookCandidate & { volume: number | null; seriesName: strin
 export type WithLanguage = { language?: string | null };
 
 export type NewBook = BookCandidate &
-  Partial<Pick<Book, "status" | "owned" | "rating" | "review" | "startedAt" | "finishedAt" | "createdAt">>;
+  Partial<Pick<Book, "status" | "owned" | "rating" | "review" | "startedAt" | "finishedAt" | "createdAt" | "series" | "seriesIndex">>;
 
 export interface Profile {
   id: string;

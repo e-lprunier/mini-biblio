@@ -7,15 +7,17 @@ import { findMatch } from "@/lib/normalize";
 import { statusLabel, type Book } from "@/lib/types";
 import { useLibrary } from "@/lib/library";
 import { BookCover } from "./BookCover";
+import { SameBookPrompt } from "./SameBookPrompt";
 import { Stars } from "./Stars";
 
 /** Fiche en lecture seule d'un livre d'un autre lecteur : couverture, résumé, sa note, son statut,
  *  et « Ajouter à ma wishlist » (ou un lien vers ma fiche si je l'ai déjà). */
 export function FriendBook({ book, owner, onClose }: { book: Book | null; owner: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { books, add, update, notify, session, reportError } = useLibrary();
+  const { books, addOrAttach, notify, session, reportError } = useLibrary();
   const [busy, setBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [doubtDismissed, setDoubtDismissed] = useState(false);
 
   useEffect(() => {
     const d = ref.current;
@@ -24,20 +26,26 @@ export function FriendBook({ book, owner, onClose }: { book: Book | null; owner:
     if (!book && d.open) d.close();
   }, [book]);
 
-  const mine = book ? findMatch(book, books)?.book : undefined;
+  const match = book ? findMatch(book, books) : null;
+  const mine = match && match.kind !== "maybe" ? match.book : undefined;
+  const doubt = match?.kind === "maybe" && !doubtDismissed ? match.book : undefined;
 
-  async function addToWishlist() {
+  /** Ajoute le livre à ma wishlist, avec sa saga (« L'étendard sanglant est levé », tome 2 de « Bleus, blancs, rouges »).
+   *  `decision` : réponse à « C'est ce livre ? » (ma fiche, ou "new" pour en créer une). */
+  async function addToWishlist(decision?: Book | "new") {
     if (!book) return;
     setBusy(true);
     try {
-      const mine = await add({
-        isbn: book.isbn, title: book.title, author: book.author, categories: book.categories, summary: book.summary,
-        coverUrl: book.coverUrl, publisher: book.publisher, publishedYear: book.publishedYear, pageCount: book.pageCount,
-        status: "wishlist", owned: false,
-      });
-      // Sa saga suit le livre (« L'étendard sanglant est levé », tome 2 de « Bleus, blancs, rouges »).
-      if (book.series) await update(mine.id, { series: book.series, seriesIndex: book.seriesIndex });
-      notify("Ajouté à ta wishlist");
+      const placed = await addOrAttach(
+        {
+          isbn: book.isbn, title: book.title, author: book.author, categories: book.categories, summary: book.summary,
+          coverUrl: book.coverUrl, publisher: book.publisher, publishedYear: book.publishedYear, pageCount: book.pageCount,
+          status: "wishlist", owned: false, series: book.series || null, seriesIndex: book.series ? book.seriesIndex : null,
+        },
+        decision ?? (doubtDismissed ? "new" : undefined),
+      );
+      if (placed.kind === "doubt") return; // affiché ci-dessous : « C'est ce livre ? »
+      notify(placed.kind === "attached" ? "Déjà dans ta bibliothèque : fiche complétée" : "Ajouté à ta wishlist");
     } catch {
       reportError("Impossible d'ajouter ce livre pour l'instant. Réessaie dans un moment.");
     } finally {
@@ -90,12 +98,14 @@ export function FriendBook({ book, owner, onClose }: { book: Book | null; owner:
           )}
 
           <div className="pt-1">
-            {mine ? (
+            {doubt ? (
+              <SameBookPrompt existing={doubt} busy={busy} onSame={() => addToWishlist(doubt)} onOther={() => setDoubtDismissed(true)} />
+            ) : mine ? (
               <Link href={`/livre/${mine.id}`} className="btn-ghost flex w-full items-center justify-center gap-2 py-2.5">
                 <Check size={16} /> {mine.status === "wishlist" ? "Déjà dans ta wishlist" : "Déjà dans ta bibliothèque"}
               </Link>
             ) : session ? (
-              <button onClick={addToWishlist} disabled={busy} className="btn-brass flex w-full items-center justify-center gap-2 py-2.5 disabled:opacity-60">
+              <button onClick={() => addToWishlist()} disabled={busy} className="btn-brass flex w-full items-center justify-center gap-2 py-2.5 disabled:opacity-60">
                 {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkle size={16} />} Ajouter à ma wishlist
               </button>
             ) : (

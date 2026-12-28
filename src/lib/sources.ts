@@ -2,6 +2,8 @@ import "server-only";
 import type { BookCandidate, SagaHit, WithLanguage } from "./types";
 import { cleanIsbn, normalize } from "./normalize";
 import { fromBnfMarc } from "./bnfMarc";
+import { fill, queryWords, rankHits, relevance, type Hit } from "./ranking";
+import { parseSeries } from "./series";
 
 /* Recherche de métadonnées côté serveur, en combinant trois sources :
    - Google Books : la plus complète (résumés, couvertures, nouveautés), mais exige une clé d'API ;
@@ -62,9 +64,9 @@ function fromGoogle(item: GBVolume): (BookCandidate & WithLanguage) | null {
 export const hasGoogleKey = () => Boolean(process.env.GOOGLE_BOOKS_API_KEY);
 
 async function googleItems(q: string, max: number, extra = ""): Promise<GBVolume[]> {
+  // Sans clé (développement, banc d'essai), Google répond aussi, avec un quota plus faible.
   const key = process.env.GOOGLE_BOOKS_API_KEY;
-  if (!key) return [];
-  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${extra}&key=${key}`);
+  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${extra}${key ? `&key=${key}` : ""}`);
   const data = (await r?.json().catch(() => null)) as { items?: GBVolume[] } | null;
   return data?.items ?? [];
 }
@@ -104,7 +106,7 @@ function stripTrailingAuthor(title: string, author: string) {
   return words.length - cut >= 2 ? words.slice(0, cut).join(" ") : title;
 }
 
-function fromBnf(rec: string): BookCandidate | null {
+function fromBnf(rec: string): (BookCandidate & WithLanguage) | null {
   const rawTitle = field(rec, "title");
   if (!rawTitle) return null;
   const creators = fields(rec, "creator").filter((c) => /Auteur/i.test(c));
@@ -127,14 +129,15 @@ function fromBnf(rec: string): BookCandidate | null {
     publisher: field(rec, "publisher")?.replace(/\s*\(.*\)\s*$/, "") ?? null,
     publishedYear: year ? Number(year) : null,
     pageCount: pages ? Number(pages) : null,
+    language: { fre: "fr", eng: "en" }[field(rec, "language") ?? ""] ?? null,
   };
 }
 
-async function bnf(cql: string, max: number): Promise<BookCandidate[]> {
+async function bnf(cql: string, max: number): Promise<(BookCandidate & WithLanguage)[]> {
   const url = `https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=dublincore&maximumRecords=${max}&query=${encodeURIComponent(cql)}`;
   const r = await get(url, 8000);
   const xml = (await r?.text().catch(() => "")) ?? "";
-  return xml.split("<srw:record>").slice(1).map(fromBnf).filter((b): b is BookCandidate => !!b);
+  return xml.split("<srw:record>").slice(1).map(fromBnf).filter((b): b is BookCandidate & WithLanguage => !!b);
 }
 
 /* ───────── BnF, notices complètes (UNIMARC) : la série et le numéro du tome ───────── */
@@ -180,24 +183,10 @@ async function openLibrary(params: string, max: number, preferIsbn?: string): Pr
 
 /* ───────── Fusion ───────── */
 
-/** Complète `a` avec ce qui lui manque dans `b`. */
-function merge(a: BookCandidate, b?: BookCandidate | null): BookCandidate {
-  if (!b) return a;
-  const pick = <K extends keyof BookCandidate>(k: K) =>
-    (Array.isArray(a[k]) ? ((a[k] as unknown[]).length ? a[k] : b[k]) : (a[k] ?? b[k])) as BookCandidate[K];
-  return {
-    isbn: pick("isbn"),
-    title: a.title || b.title,
-    author: a.author || b.author,
-    categories: pick("categories"),
-    summary: pick("summary"),
-    // une vraie couverture (Google, Open Library par id) passe avant l'URL « au cas où » par ISBN
-    coverUrl: a.coverUrl && !a.coverUrl.includes("default=false") ? a.coverUrl : b.coverUrl ?? a.coverUrl,
-    publisher: pick("publisher"),
-    publishedYear: pick("publishedYear"),
-    pageCount: pick("pageCount"),
-  };
-}
+const merge = (a: BookCandidate, b?: BookCandidate | null): BookCandidate => {
+  const { language: _l, sources: _s, ...book } = fill(a, b); // eslint-disable-line @typescript-eslint/no-unused-vars
+  return book;
+};
 
 export async function byIsbn(raw: string): Promise<BookCandidate | null> {
   const isbn = cleanIsbn(raw);
@@ -212,40 +201,44 @@ export async function byIsbn(raw: string): Promise<BookCandidate | null> {
   return found.slice(1).reduce((acc, x) => merge(acc, x), { ...found[0], isbn });
 }
 
-const key = (b: BookCandidate) => `${normalize(b.title).slice(0, 40)}|${normalize(b.author).split(" ").sort((x, y) => y.length - x.length)[0] ?? ""}`;
-
 export async function search(q: string, max = 10): Promise<BookCandidate[]> {
-  const words = q.replace(/["()]/g, " ").trim();
+  const words = q.replace(/["()]/g, " ").replace(/\s+/g, " ").trim();
   if (words.length < 2) return [];
   const [g, b, o] = await Promise.all([
     google(words, max),
     bnf(`bib.anywhere all "${words}" and bib.doctype any "a"`, max),
     openLibrary(`q=${encodeURIComponent(words)}`, Math.ceil(max / 2)),
   ]);
-  // On regroupe les éditions d'un même livre et on complète leurs infos entre sources.
-  const groups = new Map<string, BookCandidate>();
-  const order: string[] = [];
-  const interleaved = [...g, ...b, ...o];
-  for (const c of interleaved) {
-    const k = key(c);
-    if (!k.startsWith("|")) {
-      if (groups.has(k)) groups.set(k, merge(groups.get(k)!, c));
-      else {
-        groups.set(k, c);
-        order.push(k);
-      }
-    }
+  let hits: Hit[] = [...g, ...b, ...o];
+  const more: Promise<Hit[]>[] = [];
+  // Faute de frappe ou mot de trop : la BnF et Open Library ne trouvent rien quand un mot ne correspond pas.
+  // On relance alors avec les mots les plus parlants (les plus longs), par exemple « fourmi werber » → « werber ».
+  const qw = queryWords(words);
+  if (qw.length >= 2 && !hits.some((h) => relevance(words, h) >= 3.5)) {
+    const strong = [...qw].sort((x, y) => y.length - x.length).slice(0, Math.max(1, qw.length - 1)).join(" ");
+    more.push(google(strong, max), openLibrary(`q=${encodeURIComponent(strong)}`, Math.ceil(max / 2)));
   }
-  // Les résultats dont le titre contient les mots cherchés passent devant.
-  const nq = normalize(words).split(" ");
-  const score = (c: BookCandidate) => nq.filter((w) => normalize(`${c.title} ${c.author}`).includes(w)).length / nq.length;
-  return order
-    .map((k) => groups.get(k)!)
-    .map((c, i) => ({ c, s: score(c) - i * 0.001 }))
-    .sort((x, y) => y.s - x.s)
-    .slice(0, max)
-    .map((x) => x.c)
-    .map((c) => ({ ...empty(), ...c }));
+  // Aucune édition française en tête (Google répond souvent en anglais) : on lui demande aussi les éditions françaises.
+  if (!rankHits(words, hits, 3).some((h) => h.language === "fr")) more.push(google(words, max, "fr"));
+  if (more.length) hits = [...hits, ...(await Promise.all(more)).flat()];
+  return rankHits(words, hits, max).map(({ language: _l, sources: _s, ...c }) => ({ ...empty(), ...c })); // eslint-disable-line @typescript-eslint/no-unused-vars
+}
+
+/* ───────── Saga d'une édition ───────── */
+
+/** Saga et numéro de tome d'une édition, d'après les catalogues : la zone série de la notice BnF (UNIMARC),
+ *  sinon la série Google Books quand son titre la nomme (« Harry Potter, tome 2 » donne la série, Google le numéro). */
+export async function seriesByIsbn(raw: string): Promise<{ name: string; index: number; source: string } | null> {
+  const isbn = cleanIsbn(raw);
+  if (!isbn) return null;
+  const [marc, g] = await Promise.all([bnfMarc(`bib.isbn adj "${isbn}"`, 1), googleItems(`isbn:${isbn}`, 1)]);
+  const b = marc.find((h) => h.seriesName && h.volume != null && h.volume > 0);
+  if (b) return { name: b.seriesName!, index: b.volume!, source: "la BnF" };
+  const si = g[0]?.volumeInfo?.seriesInfo;
+  const n = Number(si?.bookDisplayNumber ?? si?.volumeSeries?.[0]?.orderNumber);
+  const fromTitle = g[0]?.volumeInfo?.title ? parseSeries(`${g[0].volumeInfo.title}${g[0].volumeInfo.subtitle ? ` - ${g[0].volumeInfo.subtitle}` : ""}`) : null;
+  if (fromTitle && Number.isFinite(n) && n > 0) return { name: fromTitle.name, index: n, source: "Google Books" };
+  return null;
 }
 
 /* ───────── Tome suivant d'une saga ───────── */

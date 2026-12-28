@@ -19,7 +19,7 @@ const CACHE = "mini-biblio:recos-cache";
 type Seeds = { authors: string[]; themes: string[]; hasLikes: boolean };
 
 export default function RecommendationsPage() {
-  const { books, ready, add, session, reportError } = useLibrary();
+  const { books, ready, addOrAttach, notify, session, reportError } = useLibrary();
   const inflight = useRef<AbortController | null>(null);
   const [recs, setRecs] = useState<Recommendation[] | null>(null);
   const [similar, setSimilar] = useState<Recommendation[]>([]);
@@ -167,7 +167,17 @@ export default function RecommendationsPage() {
     setAdded((s) => new Set(s).add(r.key));
     const { title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount } = r;
     try {
-      await add({ title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount, status: "wishlist", owned: false });
+      // Déjà là (même ISBN, ou même titre + auteur) : la fiche existante est complétée, rien n'est créé.
+      // Un simple doute (titre proche) : on n'ajoute rien et on le dit, plutôt que de risquer un doublon.
+      const placed = await addOrAttach({ title, author, isbn, categories, summary, coverUrl, publisher, publishedYear, pageCount, status: "wishlist", owned: false });
+      if (placed.kind === "doubt") {
+        setAdded((s) => {
+          const next = new Set(s);
+          next.delete(r.key);
+          return next;
+        });
+        notify(`Tu as peut-être déjà ce livre : « ${placed.book.title} ». Ajoute-le depuis « Ajouter » si c'en est un autre.`);
+      } else if (placed.kind === "attached") notify(`« ${placed.book.title} » est déjà dans ta bibliothèque.`);
     } catch (e) {
       setAdded((s) => {
         const next = new Set(s);

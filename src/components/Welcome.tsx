@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileUp, Loader2, ScanBarcode, Search, Sparkles, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { searchBooks } from "@/lib/lookup";
-import { findMatch } from "@/lib/normalize";
+import { findMatch, findSure } from "@/lib/normalize";
 import type { Book, BookCandidate } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { PseudoChooser } from "@/components/PseudoChooser";
@@ -25,7 +25,7 @@ export function Welcome({ onStart, onFinish }: { onStart: () => void; onFinish: 
 
   async function choose(c: BookCandidate, key: string) {
     setError(null);
-    const already = findMatch(c, books);
+    const already = findSure(c, books);
     if (already) {
       // Déjà dans la bibliothèque : on le compte sans créer de doublon
       if (!chosen.some((p) => p.id === already.book.id)) setPicked((xs) => [...xs, already.book]);
