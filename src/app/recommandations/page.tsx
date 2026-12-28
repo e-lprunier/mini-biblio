@@ -6,7 +6,7 @@ import { ChevronsUp, Heart, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
 import { apiFetch } from "@/lib/apiFetch";
-import type { Recommendation } from "@/lib/types";
+import { REC_SOURCES, type RecSource, type Recommendation } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { spineColor } from "@/components/Shelf";
 import { EmptyState } from "@/components/EmptyState";
@@ -150,15 +150,17 @@ export default function RecommendationsPage() {
 
   useEffect(() => () => inflight.current?.abort(), []);
 
-  // Recommandations par similarité (niveau 2), calculées par le moteur Python
+  // Recommandations du moteur nocturne (plusieurs sources : proches, amis, nouveautés…), dans l'ordre qu'il a choisi
   useEffect(() => {
     if (!isCloud || !session) return;
     let cancelled = false;
-    supabase()
-      .from("recommendations")
-      .select("*")
+    const nightly = () => supabase().from("recommendations").select("*");
+    nightly()
+      .order("rank", { ascending: true, nullsFirst: false })
       .order("score", { ascending: false })
-      .limit(12)
+      .limit(20)
+      // Base pas encore migrée (0014, pas de colonne rank) : l'ordre par score suffit.
+      .then((res) => (res.error ? nightly().order("score", { ascending: false }).limit(20) : res))
       .then(({ data, error }) => {
         if (cancelled || error) return; // en cas d'erreur, le flux garde les suggestions auteurs / thèmes
         setSimilar(
@@ -175,7 +177,7 @@ export default function RecommendationsPage() {
             pageCount: null,
             score: r.score as number,
             reason: (r.reason as string) ?? "",
-            source: "similarite",
+            source: (REC_SOURCES as readonly unknown[]).includes(r.source) ? (r.source as RecSource) : "similarite",
           })),
         );
       });

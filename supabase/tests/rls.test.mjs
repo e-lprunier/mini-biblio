@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0013), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0014), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -429,6 +429,25 @@ test("journal des recos : chacun n'écrit et ne lit que ses réactions, en ajout
   await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event) values ('k', 'clic')"));
   await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event) values ('k', 'duree')"));
   await assert.rejects(as("alice", "insert into public.rec_events (rec_key, event, day) values ('k', 'affichee', '2000-01-01')"));
+});
+
+test("la migration 0014 est rejouable", async () => {
+  await db.exec(load("0014_sources_recos.sql"));
+  await db.exec(load("0014_sources_recos.sql"));
+});
+
+test("recos de plusieurs sources : source et rang écrits par le moteur, lus par leur seul lecteur", async () => {
+  await admin(
+    "insert into public.recommendations (user_id, rec_key, title, author, score, reason, source, rank) values ($1, 'r-ami', 'Livre aimé', 'X', 0.5, 'Aimé par Bob (5★)', 'amis', 0), ($1, 'r-nouv', 'Nouveau', 'Y', 0.4, 'Nouveauté de Y', 'nouveaute', 1)",
+    [ids.alice],
+  );
+  assert.deepEqual((await as("alice", "select source from public.recommendations where rec_key like 'r-%' order by rank")).map((r) => r.source), ["amis", "nouveaute"]);
+  assert.equal((await as("bob", "select count(*)::int n from public.recommendations where rec_key like 'r-%'"))[0].n, 0);
+  await assert.rejects(admin("insert into public.recommendations (user_id, rec_key, title, score, source) values ($1, 'r-x', 'x', 0, 'inconnue')", [ids.alice]));
+  // les nouvelles sources sont acceptées dans le journal et les refus
+  await as("alice", "insert into public.rec_events (rec_key, source, event) values ('r-ami', 'amis', 'wishlist'), ('r-nouv', 'decouverte', 'affichee')");
+  await as("alice", "insert into public.rec_dismissed (rec_key, author, source) values ('r-nouv', 'Y', 'nouveaute')");
+  await assert.rejects(as("alice", "insert into public.rec_events (rec_key, source, event) values ('k', 'inconnue', 'affichee')"));
 });
 
 test("suppression de compte : amitiés, fil et événements effacés", async () => {

@@ -78,7 +78,7 @@ class FakeEmbedder(run.Embedder):
 class FakeGB:
     calls = 0
 
-    def search(self, q, max_results=20, start=0):
+    def search(self, q, max_results=20, start=0, newest=False):
         if start:
             return []
         return [
@@ -122,7 +122,10 @@ def test_pipeline_end_to_end_with_fakes():
     assert "Le Prince — Édition prestige" not in titles  # autre édition d'un livre possédé
     scores = {r["title"]: r["score"] for r in sb.inserted}
     assert scores["Recettes de grand-mère"] < scores["Le mage du Kremlin"]  # la cuisine (notée 1★) est repoussée
-    assert sb.inserted[0]["reason"].startswith("Proche de")
+    # chaque livre a sa source, son rang dans la liste du soir et une explication cohérente avec sa source
+    assert [r["rank"] for r in sb.inserted] == list(range(n))
+    expected = {"similarite": "Proche de", "voisins": "Proche de", "auteur": "Du même auteur", "theme": "Thème", "nouveaute": "Nouveauté", "decouverte": "Découverte"}
+    assert all(r["reason"].startswith(expected[r["source"]]) for r in sb.inserted)
 
 
 # ───────── Tomes d'une saga : jamais pris pour une autre édition ─────────
@@ -142,7 +145,7 @@ def test_volume_numbers_match_the_app_rules():
 
 
 class SagaGB:
-    def search(self, q, max_results=20, start=0):
+    def search(self, q, max_results=20, start=0, newest=False):
         if start:
             return []
         return [
@@ -262,7 +265,7 @@ def test_failed_insert_keeps_previous_recos():
 
 def test_one_failing_reader_does_not_stop_the_others():
     class FlakyGB(FakeGB):
-        def search(self, q, max_results=20, start=0):
+        def search(self, q, max_results=20, start=0, newest=False):
             if "cuisine" in q or self.fail:
                 raise requests.ConnectionError("réseau")
             return super().search(q, max_results, start)
@@ -296,7 +299,7 @@ def test_one_failing_reader_does_not_stop_the_others():
 def test_logs_contain_numbers_only(caplog):
     """Les journaux GitHub Actions du dépôt public ne doivent révéler ni titres, ni auteurs, ni requêtes."""
     class LeakyGB(FakeGB):
-        def search(self, q, max_results=20, start=0):
+        def search(self, q, max_results=20, start=0, newest=False):
             if self.fail:  # message d'erreur HTTP réaliste : il contient l'URL, donc la requête
                 raise requests.HTTPError(f"429 for url: https://www.googleapis.com/books/v1/volumes?q={q}")
             return super().search(q, max_results, start)
@@ -525,7 +528,7 @@ def test_candidates_for_can_collect_more_pages():
         def __init__(self):
             self.calls = []
 
-        def search(self, q, max_results=20, start=0):
+        def search(self, q, max_results=20, start=0, newest=False):
             self.calls.append((q, start))
             return [] if start >= 80 else [Candidate(f"{q} {start}", "A", None, "x" * 200)]
 
@@ -625,6 +628,8 @@ def test_main_falls_back_to_keys_when_the_dismissal_details_are_missing(monkeypa
             calls.append((table, columns))
             if table == "books":
                 return []
+            if table != "rec_dismissed":
+                return []
             if "title" in columns:
                 raise requests.HTTPError("400")
             return [{"user_id": "u1", "rec_key": "k"}]
@@ -634,4 +639,134 @@ def test_main_falls_back_to_keys_when_the_dismissal_details_are_missing(monkeypa
     monkeypatch.setattr(run, "Embedder", FakeEmbedder)
     monkeypatch.setattr(sys, "argv", ["run", "--dry-run"])
     run.main()
-    assert calls[-1] == ("rec_dismissed", "user_id,rec_key")
+    assert ("rec_dismissed", "user_id,rec_key") in calls
+
+
+# ───────── R2 : plusieurs sources, amis, bandit de Thompson ─────────
+
+from datetime import date as _date
+
+from minibiblio_recos import sources as src
+
+
+def _book(uid, title, author, rating=None, status="lu", summary="politique pouvoir", emb=None):
+    b = {"id": f"{uid}-{title}", "user_id": uid, "title": title, "author": author, "isbn": None, "categories": [], "summary": summary,
+         "cover_url": None, "status": status, "rating": rating}
+    b["embedding"] = (emb or FakeEmbedder()).encode([summary])[0]
+    return b
+
+
+def test_visibility_follows_the_app_rules():
+    by_user = {u: [_book(u, f"Livre de {u}", "A")] for u in ["me", "ami", "public", "prive", "bloque"]}
+    profiles = {
+        "ami": {"display_name": "Camille", "is_public": False},
+        "public": {"display_name": "Pub", "is_public": True},
+        "prive": {"display_name": "Privé", "is_public": False},
+        "bloque": {"display_name": "Bloqué", "is_public": True},
+    }
+    friendships = [{"requester": "me", "addressee": "ami"}, {"requester": "bloque", "addressee": "me"}]
+    blocks = [{"blocker": "me", "blocked": "bloque"}]
+    visible, names = run.visibility("me", by_user, profiles, friendships, blocks)
+    assert sorted(b["user_id"] for b in visible) == ["ami", "public"]  # jamais une bibliothèque privée ni bloquée
+    assert names == {"ami": "Camille"}
+
+
+def test_friend_books_carry_the_friend_name_and_neighbours_do_not():
+    visible = [
+        _book("ami", "Coup de cœur", "X", rating=5),
+        _book("ami", "Bien", "Y", rating=4.5),
+        _book("ami", "Déçu", "Z", rating=2),
+        _book("ami", "Abandonné", "W", status="abandonne"),
+        _book("public", "D'un inconnu", "V", rating=5),
+    ]
+    cands = src.library_candidates(visible, {"ami": "Camille"})
+    by_title = {c.title: c for c in cands}
+    assert by_title["Coup de cœur"].source == "amis" and by_title["Coup de cœur"].reason == "Aimé par Camille (5★)"
+    assert by_title["Bien"].reason == "Aimé par Camille (4,5★)"
+    assert "Déçu" not in by_title and "Abandonné" not in by_title
+    assert by_title["D'un inconnu"].source == "voisins" and by_title["D'un inconnu"].reason is None  # pas de nom hors amis
+
+
+def test_recent_and_rotating_author_pages():
+    day = _date(2026, 12, 28)
+    assert src.recent("2026-05-02", day) and src.recent("2026", day) and not src.recent("2024-12-01", day)
+    assert not src.recent(None, day) and not src.recent("vers 1990", day)
+
+    class PagedGB:
+        def __init__(self):
+            self.starts = []
+
+        def search(self, q, max_results=20, start=0, newest=False):
+            self.starts.append(start)
+            return [Candidate(f"Livre {start}", "A", None, "x" * 200)]
+
+    starts = set()
+    for d in range(3):
+        gb = PagedGB()
+        src.author_candidates([("A", "Aimé")], gb, day + __import__("datetime").timedelta(days=d))
+        starts.add(gb.starts[0])
+    assert starts == {0, 20, 40}  # une page différente chaque nuit, sur trois nuits
+
+
+def test_thompson_respects_caps_and_follows_reactions():
+    n = 60
+    authors = [f"a{i % 30}" for i in range(n)]
+    pools = {"auteur": list(range(0, 30)), "amis": list(range(30, 45)), "decouverte": list(range(45, 60))}
+    order = list(range(n))
+    uniform = src.source_stats([])
+    pick = src.thompson_select(order, pools, uniform, 20, np.random.default_rng(1), authors)
+    assert len(pick) == 20 and len({i for i, _ in pick}) == 20
+    assert max(__import__("collections").Counter(authors[i] for i, _ in pick).values()) <= src.MAX_PER_AUTHOR
+    assert sum(1 for _, s in pick if s == "decouverte") <= src.MAX_DISCOVERY
+    assert src.thompson_select(order, pools, uniform, 20, np.random.default_rng(1), authors) == pick  # reproductible
+
+    # une source souvent ajoutée prend plus de places qu'une source souvent refusée
+    events = [{"source": "amis", "event": "wishlist"}] * 8 + [{"source": "auteur", "event": "ecartee"}] * 8
+    stats = src.source_stats(events)
+    assert stats["amis"] == (8, 0) and stats["auteur"] == (0, 8)
+    share = lambda st: np.mean([sum(1 for _, s in src.thompson_select(order, pools, st, 10, np.random.default_rng(r), authors) if s == "amis") for r in range(40)])
+    assert share(stats) > share(uniform) + 1
+
+
+def test_engine_no_longer_starves_when_keyword_and_subject_queries_find_nothing():
+    class AuthorsOnlyGB:
+        calls = 0
+
+        def search(self, q, max_results=20, start=0, newest=False):
+            if not q.startswith("inauthor:"):
+                return []
+            titles = ["Discours", "La Mandragore", "Histoires florentines", "L'Art de la guerre", "Le Mage du Kremlin", "Les Ingénieurs", "L'Heure", "Le Florentin"]
+            return [Candidate(t, "Nicolas Machiavel" if i % 2 else "Giuliano da Empoli", None, "politique pouvoir " * 20, published="2026-06-01") for i, t in enumerate(titles)]
+
+    emb, sb = FakeEmbedder(), FakeSB()
+    books = [_book("u1", "Le Prince", "Nicolas Machiavel", 5, emb=emb), _book("u1", "Les ingénieurs du chaos", "Giuliano da Empoli", 4, emb=emb)]
+    # trois thèmes, donc trois requêtes `subject:` : avant R2, le repli par auteurs n'était pas tenté
+    books[0]["categories"] = ["Politique et gouvernement", "Pouvoir (sciences sociales)"]
+    books[1]["categories"] = ["Populisme"]
+    assert len(run.candidates_for(books, AuthorsOnlyGB())) == 0  # l'ancienne source seule : rien
+    n = run.recommend_user("u1", books, set(), AuthorsOnlyGB(), emb, sb, dry_run=False, day=_date(2026, 12, 28))
+    assert n >= 4
+    assert {r["source"] for r in sb.inserted} <= {"auteur", "nouveaute", "similarite", "decouverte"}
+
+
+def test_friend_recommendations_end_to_end():
+    emb, sb = FakeEmbedder(), FakeSB()
+    books = [_book("u1", "Le Prince", "Nicolas Machiavel", 5, emb=emb)]
+    visible = [_book("ami", "Le pouvoir et la politique", "Q", rating=5, emb=emb)]
+    run.recommend_user("u1", books, set(), FakeGB(), emb, sb, dry_run=False, visible=visible, friends={"ami": "Camille"},
+                       day=_date(2026, 12, 28))
+    rows = {r["title"]: r for r in sb.inserted}
+    assert rows["Le pouvoir et la politique"]["reason"] == "Aimé par Camille (5★)"
+    assert rows["Le pouvoir et la politique"]["source"] == "amis"
+
+
+def test_insert_without_the_new_columns_when_the_base_is_not_migrated():
+    class OldTableSB(FakeSB):
+        def insert(self, table, rows):
+            if any("source" in r for r in rows):
+                raise requests.HTTPError("400")
+            super().insert(table, rows)
+
+    emb, sb = FakeEmbedder(), OldTableSB()
+    n = run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False)
+    assert n > 0 and all("source" not in r and "rank" not in r for r in sb.inserted)

@@ -1,7 +1,8 @@
 """Pipeline complet, lancé chaque nuit par GitHub Actions :
 
 1. vectorise les livres de la base sans embedding, ou dont l'embedding vient d'un autre modèle ;
-2. pour chaque lecteur : profil de goût → candidats Google Books → classement → table `recommendations`.
+2. pour chaque lecteur : profil de goût → candidats de plusieurs sources (Google Books, bibliothèques des amis…)
+   → classement (pertinence, diversité) → répartition des places entre sources (bandit) → table `recommendations`.
 
 Une erreur sur un lecteur n'arrête pas les autres : ses anciennes recommandations sont conservées,
 et le job se termine en erreur (code 1) pour que l'échec se voie dans GitHub Actions.
@@ -16,13 +17,24 @@ import logging
 import sys
 import time
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import requests
 
 from .candidates import Candidate, GoogleBooks, keywords
 from .engine import Liked, book_weight, profile, rank
+from .sources import (
+    author_candidates,
+    discovery_pool,
+    favorite_authors,
+    library_candidates,
+    new_release_candidates,
+    rng_for,
+    source_stats,
+    theme_text_candidates,
+    thompson_select,
+)
 from .supabase import Supabase, format_vector, parse_vector
 from .text import CHUNKING, book_chunks, core_title, isbn13, last_name, normalize, rec_key, same_book, same_volumes, title_key
 
@@ -160,6 +172,10 @@ def recommend_user(
     dry_run: bool,
     now: str | None = None,
     refused: list[dict] | None = None,
+    visible: list[dict] | None = None,
+    friends: dict[str, str] | None = None,
+    events: list[dict] | None = None,
+    day: date | None = None,
 ) -> int:
     liked = [
         Liked(b["title"], book_weight(b["status"], b["rating"]), np.asarray(b["embedding"], dtype=np.float32))
@@ -191,23 +207,77 @@ def recommend_user(
                 return False
         return rec_key(c.isbn, c.title, c.author) not in dismissed
 
+    day = day or datetime.now(timezone.utc).date()
+    weighted = sorted(((book_weight(b["status"], b["rating"]), b) for b in user_books), key=lambda t: -t[0])
+    favorites = [b for w, b in weighted if w > 0]
+    authors = favorite_authors(favorites)
+    theme_weight: Counter[str] = Counter()
+    theme_title: dict[str, str] = {}
+    for w, b in weighted:
+        if w > 0:
+            for c in b["categories"] or []:
+                if normalize(c) not in VAGUE:
+                    theme_weight[c] += w
+                    theme_title.setdefault(c, b["title"])
+    themes = [(t, theme_title[t]) for t, _ in theme_weight.most_common(4)]
+
+    raw = candidates_for(user_books, gb)  # mots-clés des résumés et sujets : source « similarite »
+    raw += author_candidates(authors, gb, day)
+    raw += new_release_candidates(authors, gb, day)
+    raw += theme_text_candidates(themes, gb)
+    raw += library_candidates(visible or [], friends or {})
+
+    # Un même livre trouvé par plusieurs sources : une seule fiche, qui compte dans chacune (et garde chaque explication).
     uniq: dict[str, Candidate] = {}
-    for c in candidates_for(user_books, gb):
+    found_by: dict[str, dict[str, str | None]] = {}
+    for c in raw:
         if is_new(c):
             k = f"{core_title(c.title)[:40]}|{last_name(c.author)}"
             if k in uniq:
                 uniq[k].queries |= c.queries
+                if uniq[k].vector is None and c.vector is not None:
+                    uniq[k].vector = c.vector
             else:
                 uniq[k] = c
-    cands = list(uniq.values())
-    log.info("  candidats retenus : %d", len(cands))
+            found_by.setdefault(k, {}).setdefault(c.source, c.reason)
+    keys_u = list(uniq)
+    cands = [uniq[k] for k in keys_u]
+    by_source = Counter(s for k in keys_u for s in found_by[k])
+    log.info("  candidats retenus : %d (%s)", len(cands), ", ".join(f"{s} {n}" for s, n in sorted(by_source.items())))
     if not cands:
         return 0
     now = now or datetime.now(timezone.utc).isoformat()
 
     keys = [rec_key(c.isbn, c.title, c.author) for c in cands]
-    vecs = emb.embed_cached(keys, [book_chunks(c.title, c.author, c.categories, c.summary) for c in cands])
-    ranked = rank(prof, vecs, liked, k=TOP_K)
+    todo = [i for i, c in enumerate(cands) if c.vector is None]
+    vecs = np.zeros((len(cands), len(prof)), dtype=np.float32)
+    if todo:
+        computed = emb.embed_cached([keys[i] for i in todo], [book_chunks(cands[i].title, cands[i].author, cands[i].categories, cands[i].summary) for i in todo])
+        vecs[todo] = computed
+    for i, c in enumerate(cands):
+        if c.vector is not None:
+            vecs[i] = c.vector
+
+    ranked = rank(prof, vecs, liked, k=len(cands))  # classement général : pertinence, puis diversité (MMR)
+    order = [i for i, _, _ in ranked]
+    relevance = {i: score for i, score, _ in ranked}
+    anchor = {i: a for i, _, a in ranked}
+    pools: dict[str, list[int]] = {}
+    for i, k in enumerate(keys_u):
+        for src in found_by[k]:
+            pools.setdefault(src, []).append(i)
+    user_themes = {normalize(c) for b in user_books for c in (b["categories"] or [])}
+    pools["decouverte"] = discovery_pool(cands, vecs @ prof, user_themes, VAGUE)
+    chosen = thompson_select(order, pools, source_stats(events or []), TOP_K, rng_for(uid, day), [last_name(c.author) for c in cands])
+
+    def explain(i: int, src: str) -> str:
+        known = found_by[keys_u[i]].get(src)
+        if known:
+            return known
+        if src == "decouverte":
+            theme = next((t for t in cands[i].categories if normalize(t) not in VAGUE), cands[i].categories[0])
+            return f"Découverte : {theme}"
+        return f"Proche de « {anchor[i]} »"
 
     rows = [
         {
@@ -219,12 +289,16 @@ def recommend_user(
             "cover_url": cands[i].cover_url,
             "summary": cands[i].summary[:3000],
             "categories": cands[i].categories,
-            "score": round(score, 4),
-            "reason": f"Proche de « {anchor} »",
+            "score": round(relevance[i], 4),
+            "reason": explain(i, src),
+            "source": src,
+            "rank": pos,
             "computed_at": now,
         }
-        for i, score, anchor in ranked
+        for pos, (i, src) in enumerate(chosen)
     ]
+    if rows:
+        log.info("  places par source : %s", ", ".join(f"{s} {n}" for s, n in sorted(Counter(r["source"] for r in rows).items())))
     # Journaux publics (dépôt public) : des nombres seulement, jamais de titres, d'auteurs ni de motifs.
     if rows:
         scores = [r["score"] for r in rows]
@@ -232,7 +306,11 @@ def recommend_user(
     if not dry_run:
         # D'abord écrire les nouvelles (upsert), ensuite seulement effacer celles de la nuit précédente :
         # si l'écriture échoue, le lecteur garde ses anciennes recommandations au lieu d'une liste vide.
-        sb.insert("recommendations", rows)
+        try:
+            sb.insert("recommendations", rows)
+        except requests.HTTPError:
+            # Base pas encore migrée (0014) : sans la source ni le rang, la liste reste utilisable.
+            sb.insert("recommendations", [{k: v for k, v in r.items() if k not in ("source", "rank")} for r in rows])
         sb.delete("recommendations", user_id=f"eq.{uid}", computed_at=f"lt.{now}")
     return len(rows)
 
@@ -246,7 +324,7 @@ def main() -> None:
 
     t0 = time.time()
     sb, gb, emb = Supabase(), GoogleBooks(), Embedder()
-    books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,status,rating,embedding,embedding_model")
+    books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,cover_url,status,rating,embedding,embedding_model")
     for b in books:
         b["embedding"] = parse_vector(b["embedding"])
         b["categories"] = b["categories"] or []
@@ -268,12 +346,59 @@ def main() -> None:
         by_user[b["user_id"]].append(b)
 
     users = {uid: ub for uid, ub in by_user.items() if not args.user or uid == args.user}
-    total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run, refused)
+    social = load_social(sb, by_user)
+    total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run, refused, social)
 
     log.info("Terminé : %d recommandations, %d appels Google Books, %.0f s", total, gb.calls, time.time() - t0)
     if failed:
         log.error("Échec pour %d lecteur(s) sur %d : %s", len(failed), len(users), ", ".join(u[:8] for u in failed))
         sys.exit(1)
+
+
+def visibility(
+    uid: str, by_user: dict[str, list[dict]], profiles: dict[str, dict], friendships: list[dict], blocks: list[dict]
+) -> tuple[list[dict], dict[str, str]]:
+    """Les livres que ce lecteur peut voir dans l'application (amis acceptés, profils publics, hors blocages),
+    et le nom affiché de ses amis. Même règle que la sécurité de la table books (migration 0005)."""
+    blocked = {b["blocked"] for b in blocks if b["blocker"] == uid} | {b["blocker"] for b in blocks if b["blocked"] == uid}
+    friend_ids = {f["addressee"] if f["requester"] == uid else f["requester"] for f in friendships if uid in (f["requester"], f["addressee"])}
+    friend_ids -= blocked
+    names = {}
+    for f in friend_ids:
+        p = profiles.get(f) or {}
+        name = (p.get("display_name") or "").strip() or (p.get("username") or "").strip()
+        if name:
+            names[f] = name
+    visible = [
+        b
+        for other, ub in by_user.items()
+        if other != uid and other not in blocked and (other in friend_ids or (profiles.get(other) or {}).get("is_public"))
+        for b in ub
+    ]
+    return visible, names
+
+
+def load_social(sb: Supabase, by_user: dict[str, list[dict]]) -> dict[str, dict]:
+    """Pour chaque lecteur : bibliothèques visibles, noms des amis, réactions des 90 derniers jours.
+    En cas d'échec (base pas encore migrée…), les recommandations se font sans ces sources."""
+    try:
+        profiles = {p["id"]: p for p in sb.select("profiles", "id,display_name,username,is_public")}
+        friendships = sb.select("friendships", "requester,addressee", order="requester,addressee", status="eq.accepted")
+        blocks = sb.select("blocks", "blocker,blocked", order="blocker,blocked")
+    except requests.HTTPError as e:
+        log.warning("  amis et profils indisponibles (%s) : sources « amis » et « voisins » ignorées", describe_error(e))
+        profiles, friendships, blocks = {}, [], []
+    since = (datetime.now(timezone.utc) - timedelta(days=90)).date().isoformat()
+    try:
+        events = sb.select("rec_events", "id,user_id,source,event", order="id", day=f"gte.{since}", event="in.(wishlist,ecartee)")
+    except requests.HTTPError as e:
+        log.warning("  journal des réactions indisponible (%s) : répartition égale entre sources", describe_error(e))
+        events = []
+    social: dict[str, dict] = {}
+    for uid in by_user:
+        visible, friends = visibility(uid, by_user, profiles, friendships, blocks)
+        social[uid] = {"visible": visible, "friends": friends, "events": [e for e in events if e["user_id"] == uid]}
+    return social
 
 
 def describe_error(e: BaseException) -> str:
@@ -291,6 +416,7 @@ def recommend_all(
     sb: Supabase,
     dry_run: bool,
     refused: dict[str, list[dict]] | None = None,
+    social: dict[str, dict] | None = None,
 ) -> tuple[int, list[str]]:
     """Traite chaque lecteur indépendamment : une erreur (réseau, quota, base) n'empêche pas les suivants."""
     now = datetime.now(timezone.utc).isoformat()
@@ -298,7 +424,9 @@ def recommend_all(
     for uid, ub in by_user.items():
         log.info("Lecteur %s… (%d livres)", uid[:8], len(ub))
         try:
-            total += recommend_user(uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now, (refused or {}).get(uid, []))
+            total += recommend_user(
+                uid, ub, dismissed.get(uid, set()), gb, emb, sb, dry_run, now, (refused or {}).get(uid, []), **(social or {}).get(uid, {})
+            )
         except Exception as e:
             # Pas de log.exception : la trace complète afficherait l'URL de la requête (voir describe_error).
             log.error("  échec pour ce lecteur (%s) : ses recommandations précédentes sont conservées", describe_error(e))

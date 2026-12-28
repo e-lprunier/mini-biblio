@@ -75,11 +75,15 @@ export interface Profile {
   readingGoal?: number | null;
 }
 
+/** D'où vient une recommandation : moteur à la demande (auteur, thème) ou moteur nocturne (toutes). */
+export const REC_SOURCES = ["auteur", "theme", "similarite", "voisins", "amis", "nouveaute", "decouverte"] as const;
+export type RecSource = (typeof REC_SOURCES)[number];
+
 export interface Recommendation extends BookCandidate, WithLanguage {
   key: string;
   score: number;
   reason: string;
-  source: "auteur" | "theme" | "similarite";
+  source: RecSource;
   /** L'auteur ou le thème qui a fait trouver ce livre (pour qu'un refus l'affaiblisse). */
   seed?: string;
 }
