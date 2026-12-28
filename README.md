@@ -73,12 +73,13 @@ Un moteur de recommandation **par le contenu** : il lit les résumés des livres
 flowchart LR
     A[Mes livres<br/>titre · thèmes · résumé · note] -->|sentence-transformers| B[Embeddings 384-d<br/>pgvector]
     B --> C[Profil de goût<br/>moyenne pondérée par la note]
-    A -->|TF-IDF sur les résumés| D[Mots-clés distinctifs<br/>+ thèmes favoris]
-    D -->|Google Books API| E[Candidats<br/>FR, avec résumé]
+    A -->|TF-IDF, auteurs, thèmes| D[Requêtes<br/>+ livres aimés par les amis]
+    D -->|Google Books API · bibliothèques visibles| E[Candidats de plusieurs sources<br/>auteurs · nouveautés · thèmes · amis · découvertes]
     E -->|filtres| F[Pas déjà lu · pas d'autre édition<br/>pas « écarté »]
-    F -->|embeddings| G[Similarité cosinus<br/>avec le profil]
+    F -->|embeddings| G[Pertinence<br/>apprise de mes réactions]
     C --> G
-    G -->|MMR| H[Top 20 diversifié<br/>« Proche de Le Prince »]
+    G -->|MMR + calibration des thèmes| G2[Classement diversifié]
+    G2 -->|bandit de Thompson par source| H[Top 20<br/>« Aimé par Léa (5★) »]
     H --> I[(Supabase<br/>recommendations)]
     I --> J[Flux façon TikTok<br/>dans l'app]
 ```
@@ -90,11 +91,14 @@ flowchart LR
    $$\vec p = \frac{\sum_i w_i \, \vec e_i}{\lVert \sum_i w_i \, \vec e_i \rVert}, \qquad w_i = \text{note}_i - 2{,}5$$
    Un 5★ pèse +2,5 ; un 1★ pèse −1,5 et éloigne le profil de ce type de livre. Sans note : lu +0,5, envie +0,3, abandonné −0,5.
    *C'est un choix de conception, pas un gain démontré : sur ma bibliothèque, ni la pondération par la note ni les poids négatifs n'améliorent les métriques de l'évaluation (un profil non pondéré fait au moins aussi bien). Voir plus bas.*
-3. **Génération de candidats** — on ne peut pas comparer le profil à tous les livres du monde : on interroge Google Books avec les **3 termes les plus distinctifs (TF-IDF)** du résumé de chacun des 8 livres préférés, plus les thèmes favoris. Seuls les livres en français et avec un résumé sont gardés.
+3. **Génération de candidats, de plusieurs sources** — on ne peut pas comparer le profil à tous les livres du monde. Google Books est interrogé avec les **3 termes les plus distinctifs (TF-IDF)** du résumé de chacun des 8 livres préférés et les thèmes favoris (source « similarité »), les autres livres des auteurs aimés (une page de résultats différente chaque nuit), leurs **nouveautés** de moins d'un an et les thèmes en texte libre. S'y ajoutent les livres notés 4★ ou plus par mes **amis** et ceux des bibliothèques que je vois déjà dans l'app (amis, profils publics, jamais un profil bloqué), ainsi que des **découvertes** : des livres proches de mes goûts mais d'un thème absent de ma bibliothèque. Seuls les livres en français et avec un résumé sont gardés.
 4. **Filtres** — exclusion des livres déjà dans la bibliothèque (ISBN, titre + auteur), de leurs autres éditions et traductions, et des suggestions écartées (« Pas pour moi »).
-5. **Classement diversifié (MMR)** — similarité cosinus avec le profil, puis *Maximal Marginal Relevance* pour éviter dix livres sur le même sujet :
-   $$\text{MMR}(c) = \lambda \cdot \cos(\vec c, \vec p) - (1-\lambda) \cdot \max_{s \in S} \cos(\vec c, \vec s), \quad \lambda = 0{,}75$$
-6. **Explicabilité** — chaque suggestion affiche le livre apprécié dont elle est la plus proche (« Proche de *Le Prince* »).
+5. **Pertinence apprise de mes réactions** — une régression logistique par lecteur prédit « ajouté à la wishlist » plutôt que « Pas pour moi » à partir de la proximité avec le profil, de la source, d'un auteur déjà aimé, des thèmes en commun et de la nouveauté. Elle part d'un a priori qui ne regarde que la proximité (le classement d'avant), puis s'en écarte à mesure que les réactions arrivent : modèle commun à tous les lecteurs à partir de 20 réactions franches, modèle personnel à partir de 5, chacun rappelé vers le niveau au-dessus (régularisation L2). Le rang auquel une carte a été vue entre dans l'apprentissage mais pas dans le classement, pour corriger le biais de position.
+6. **Classement diversifié (MMR) et calibré** — *Maximal Marginal Relevance* pour éviter dix livres sur le même sujet, avec une pénalité qui garde la répartition de mes thèmes ([Steck, 2018](https://dl.acm.org/doi/10.1145/3240323.3240372)) :
+   $$\text{score}(c) = \lambda \cdot r(c) - (1-\lambda) \cdot \max_{s \in S} \cos(\vec c, \vec s) - \beta \cdot \mathrm{KL}\big(q \,\|\, \tilde p_{S \cup \{c\}}\big), \quad \lambda = 0{,}75,\ \beta = 0{,}05$$
+   où $r$ est la pertinence apprise, $q$ la répartition de mes thèmes et $\tilde p$ celle de la liste.
+7. **Répartition entre sources (bandit de Thompson)** — chaque source a une loi Bêta(1 + ajouts, 1 + refus) tirée de mes réactions des 90 derniers jours ; à chaque place, la source au plus haut tirage donne son meilleur livre suivant. Au plus 2 livres par auteur et 3 découvertes.
+8. **Explicabilité** — chaque suggestion dit d'où elle vient : « Proche de *Le Prince* », « Aimé par Léa (5★) », « Nouveauté de Karine Tuil », « Découverte : géopolitique ».
 
 ### Évaluation
 
@@ -104,6 +108,7 @@ Validation **leave-one-out** ([`evaluate.py`](recos/minibiblio_recos/evaluate.py
 - **Deux protocoles.** Cacher le livre seul laisse ses autres tomes et les autres livres de l'auteur dans le profil : c'est en partie « retrouver un tome quand on connaît les autres ». Cacher **tous les livres de l'auteur** mesure la découverte d'un auteur nouveau, sans cette fuite.
 - **Des références.** Le moteur est comparé au hasard, à TF-IDF sur les mêmes textes, à une heuristique « même auteur / mêmes thèmes », et à ses propres variantes sans poids négatifs ou sans pondération par la note.
 - **Des intervalles de confiance.** IC 95 % de Wilson pour le Hit Rate, bootstrap sur les livres cachés pour les autres métriques. Les ex-aequo prennent le rang moyen.
+- **Refus contre ajouts, diversité, apprentissage simulé.** Le moteur doit classer un livre que j'ai mis en wishlist au-dessus d'un livre écarté (AUC sur toutes les paires, sans fuite, comparée au moteur qui ignore les refus). On mesure aussi la diversité, le nombre d'auteurs et l'écart de thèmes du top 10 avec et sans calibration. Enfin, un lecteur fictif dont les goûts sont la moitié cachée de ma bibliothèque réagit pendant 7 nuits : le moteur qui apprend est comparé au moteur fixe sur les mêmes tirages.
 - **Les bons tests.** La performance du hasard n'est pas estimée : elle est connue exactement (Hit Rate@10 = 10/(n+1) avec n distracteurs). Le moteur bat le hasard si la borne basse de son intervalle dépasse cette valeur. Face aux autres méthodes, la comparaison est **appariée** : mêmes livres cachés, mêmes tirages, et intervalle bootstrap de la différence de nDCG@10, qui doit exclure 0. Regarder si deux intervalles se recouvrent n'est pas un test : c'est beaucoup trop sévère.
 
 **Limite principale :** une seule bibliothèque, la mienne. Les livres cachés ne sont pas indépendants (mêmes goûts, mêmes auteurs) : ces chiffres décrivent le comportement du moteur sur ma bibliothèque, pas une performance générale.

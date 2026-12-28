@@ -27,6 +27,14 @@ Comparaisons :
     recouvrent n'est pas un test (c'est beaucoup trop sévère) ;
   - aux autres méthodes : test apparié, sur les mêmes livres cachés et les mêmes tirages — IC 95 % bootstrap de la
     différence de nDCG@10 par livre caché ; l'écart est démontré si l'intervalle exclut 0.
+Lot R3, trois mesures de plus :
+  - refus contre ajouts : le moteur classe-t-il un livre mis en wishlist au-dessus d'un livre écarté (« Pas pour moi ») ?
+    AUC sur toutes les paires (ajout, refus), chaque paire calculée sans ce livre ajouté dans le profil et sans ce refus
+    dans les signaux (pas de fuite) ; comparée au moteur qui ignore les refus, par test apparié sur les mêmes paires ;
+  - diversité et calibration du top : MMR, tri pur et MMR + calibration des thèmes (diversité, auteurs distincts,
+    écart entre les thèmes du top et ceux du lecteur) ;
+  - apprentissage simulé : un lecteur fictif dont les goûts sont la moitié cachée de la bibliothèque réagit chaque nuit
+    à 5 livres ; le moteur qui apprend de ses réactions est comparé au moteur fixe, sur les mêmes tirages (apparié).
 Attention : les livres cachés d'un même lecteur ne sont pas
 indépendants ; avec un seul lecteur, l'intervalle mesure la variabilité entre ses livres, pas entre lecteurs.
 
@@ -49,7 +57,7 @@ from typing import Callable
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-from .engine import Liked, book_weight, profile, rank, unit
+from .engine import Liked, book_weight, profile, rank, theme_distribution, unit
 from .text import core_title, isbn13, last_name, normalize
 
 log = logging.getLogger("eval")
@@ -268,37 +276,165 @@ def evaluate_reader(reader: list[Item], ratings: list[float | None], pool: list[
     return out, {"pool": len(pool), "distracteurs": n, "ignore": False}
 
 
+def _themes(categories: list[str]) -> list[str]:
+    from .run import VAGUE
+    return sorted({normalize(c) for c in categories} - VAGUE - {""})
+
+
+def theme_gap(chosen: list[Item], target: dict[str, float]) -> float:
+    """KL(q ‖ p̃) entre les thèmes du lecteur (q) et ceux d'une liste (p̃, lissée comme dans le moteur)."""
+    from .engine import CALIBRATION_ALPHA
+    if not target:
+        return 0.0
+    p = theme_distribution([(1.0, _themes(c.categories)) for c in chosen])
+    out = 0.0
+    for t, qt in target.items():
+        pt = (1 - CALIBRATION_ALPHA) * p.get(t, 0.0) + CALIBRATION_ALPHA * qt
+        out += qt * np.log(qt / pt)
+    return float(out)
+
+
 def mmr_effect(reader: list[Item], ratings: list[float | None], pool: list[Item], draws: int = DRAWS,
                n_distractors: int = N_DISTRACTORS, seed: int = 0) -> dict:
     """Le MMR (λ = 0,75) coûte-t-il en pertinence, et que gagne-t-il en diversité, face au tri pur (λ = 1) ?
-    Diversité du top 10 : 1 − similarité cosinus moyenne entre ses livres."""
+    Et la calibration des thèmes (lot R3) en plus du MMR ?
+    Diversité du top 10 : 1 − similarité cosinus moyenne entre ses livres ; écart de thèmes : KL(thèmes du lecteur ‖ top 10)."""
+    from .run import CALIBRATION
     owned = owned_by(reader)
     pool = [d for d in pool if not owned(d)]
     if len(pool) < MIN_POOL:
         return {}
     n = sample_size(len(pool), n_distractors)
-    res: dict[str, dict[str, list[float]]] = {"lambda=0.75": {"hit": [], "div": []}, "lambda=1": {"hit": [], "div": []}}
+    variants = {"lambda=0.75": (0.75, 0.0), "lambda=1": (1.0, 0.0), "calibre": (0.75, CALIBRATION)}
+    res: dict[str, dict[str, list[float]]] = {k: {"hit": [], "div": [], "auteurs": [], "ecart_themes": []} for k in variants}
     for h, (held, rest) in enumerate(held_out_cases(reader, ratings, "livre")):
         liked = [Liked(b.title, b.weight, b.vec) for b in rest if b.weight != 0]
         p = profile(liked)
+        target = theme_distribution([(b.weight, _themes(b.categories)) for b in rest])
         rng = random.Random(f"{seed}-mmr-{h}")
         for _ in range(draws):
             cands = [held] + [pool[i] for i in rng.sample(range(len(pool)), n)]
             vecs = np.stack([c.vec for c in cands])
-            for key, lam in (("lambda=0.75", 0.75), ("lambda=1", 1.0)):
-                top = [i for i, _, _ in rank(p, vecs, liked, k=K, lambda_=lam)]
+            themes = [_themes(c.categories) for c in cands]
+            for key, (lam, cal) in variants.items():
+                top = [i for i, _, _ in rank(p, vecs, liked, k=K, lambda_=lam, themes=themes, target=target, calibration=cal)]
                 sims = vecs[top] @ vecs[top].T
                 res[key]["hit"].append(float(0 in top))
                 res[key]["div"].append(float(1 - sims[np.triu_indices(len(top), 1)].mean()))
-    return {k: {"hit_rate@10": round(float(np.mean(v["hit"])), 3), "diversite_top10": round(float(np.mean(v["div"])), 3)}
+                res[key]["auteurs"].append(float(len({last_name(cands[i].author) for i in top})))
+                res[key]["ecart_themes"].append(theme_gap([cands[i] for i in top], target))
+    return {k: {"hit_rate@10": round(float(np.mean(v["hit"])), 3), "diversite_top10": round(float(np.mean(v["div"])), 3),
+                "auteurs_top10": round(float(np.mean(v["auteurs"])), 2), "ecart_themes_top10": round(float(np.mean(v["ecart_themes"])), 3)}
             for k, v in res.items() if v["hit"]}
 
 
+def refusal_profile(rest: list[Item], refused: list[Item]) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Profil sans et avec les refus, avec la même règle que le moteur : tous les refus ensemble pèsent au plus
+    la moitié des goûts positifs."""
+    liked = [Liked(b.title, b.weight, b.vec) for b in rest if b.weight != 0]
+    plain = profile(liked)
+    if not refused:
+        return plain, plain
+    pos = sum(l.weight for l in liked if l.weight > 0)
+    w = -min(1.0, 0.5 * pos / len(refused))
+    return plain, profile(liked + [Liked(r.title, w, r.vec) for r in refused])
+
+
+def refusals_vs_adds(reader: list[Item], added: list[tuple[int, Item]], refused: list[Item]) -> dict:
+    """Pour chaque paire (livre ajouté à la wishlist, livre écarté) : le moteur met-il l'ajout au-dessus ?
+    `added` : (index du livre dans `reader`, livre vectorisé comme un refus : titre, auteur, thèmes, sans résumé)."""
+    with_ref, without = [], []
+    for ai, a in added:
+        rest = [b for j, b in enumerate(reader) if j != ai]
+        for ri, r in enumerate(refused):
+            others = [x for j, x in enumerate(refused) if j != ri]
+            plain, signed = refusal_profile(rest, others)
+            if plain is None:
+                continue
+            for prof, out in ((signed, with_ref), (plain, without)):
+                sa, sr = float(a.vec @ prof), float(r.vec @ prof)
+                out.append(1.0 if sa > sr else 0.5 if sa == sr else 0.0)
+    if not with_ref:
+        return {}
+    w, wo = np.array(with_ref), np.array(without)
+    return {"paires": len(w), "ajouts": len(added), "refus": len(refused),
+            "auc_moteur": round(float(w.mean()), 3), "auc_moteur_ic95": [round(x, 3) for x in bootstrap(w)],
+            "auc_sans_refus": round(float(wo.mean()), 3), "apparie": paired_diff(w, wo)}
+
+
+def simulate_learning(reader: list[Item], pool: list[Item], nights: int = 7, per_night: int = 5, splits: int = 20,
+                      seed: int = 0) -> dict:
+    """Lecteur fictif : ses vrais goûts sont la moitié (tirée au sort) de ses livres aimés, cachée au moteur.
+    Chaque nuit, il réagit aux `per_night` premiers livres proposés : ajout si le livre ressemble à ses goûts cachés
+    (au-dessus du 70e centile du pool), refus sinon. Le moteur « apprend » refait sa régression chaque nuit ; le moteur
+    « fixe » garde l'a priori. Mêmes tirages pour les deux : la différence est appariée.
+    Mesures : part d'ajouts des nuits 4 à 7 (une fois qu'il y a de quoi apprendre), renouvellement du top 20."""
+    from .learn import LAM_USER, PRIOR, adjusted_relevance, features, fit
+    owned = owned_by(reader)
+    pool = [d for d in pool if not owned(d)]
+    liked_items = [b for b in reader if b.weight > 0]
+    if len(pool) < MIN_POOL or len(liked_items) < 4:
+        return {}
+    pool_vecs = np.stack([c.vec for c in pool])
+    pool_themes = [_themes(c.categories) for c in pool]
+    late = {"apprend": [], "fixe": []}
+    renewal = {"apprend": [], "fixe": []}
+    for sp in range(splits):
+        rng = random.Random(f"{seed}-simu-{sp}")
+        hidden = rng.sample(range(len(liked_items)), len(liked_items) // 2)
+        truth = np.stack([liked_items[i].vec for i in hidden])
+        visible = [b for j, b in enumerate(liked_items) if j not in hidden] + [b for b in reader if b.weight < 0]
+        liked = [Liked(b.title, b.weight, b.vec) for b in visible]
+        prof = profile(liked)
+        appeal = (pool_vecs @ truth.T).max(axis=1)
+        threshold = float(np.quantile(appeal, 0.7))
+        authors = {last_name(b.author) for b in visible if b.weight > 0} - {""}
+        liked_themes = {t for b in visible if b.weight > 0 for t in _themes(b.categories)}
+        proximity = pool_vecs @ prof
+
+        def feats(i: int, pos: int = 0) -> np.ndarray:
+            th = pool_themes[i]
+            shared = len(set(th) & liked_themes) / len(th) if th else 0.0
+            return features(float(proximity[i]), "similarite", last_name(pool[i].author) in authors, shared, False, pos)
+
+        X_all = np.stack([feats(i) for i in range(len(pool))])
+        for variant in late:
+            remaining = list(range(len(pool)))
+            hist_X, hist_y, accepted, prev_top = [], [], [], None
+            for night in range(nights):
+                w = fit(np.array(hist_X), np.array(hist_y), np.ones(len(hist_y)), PRIOR, LAM_USER) if variant == "apprend" and hist_y else PRIOR
+                rel = adjusted_relevance(w, X_all[remaining])
+                ranked = [remaining[i] for i, _, _ in rank(prof, pool_vecs[remaining], liked, k=20, relevance=rel)]
+                if prev_top is not None:
+                    renewal[variant].append(len(set(ranked) - set(prev_top)) / max(1, len(ranked)))
+                prev_top = ranked
+                shown = ranked[:per_night]
+                for pos, i in enumerate(shown):
+                    y = float(appeal[i] >= threshold)
+                    hist_X.append(feats(i, pos))
+                    hist_y.append(y)
+                    if night >= 3:
+                        accepted.append(y)
+                    remaining.remove(i)
+            late[variant].append(float(np.mean(accepted)) if accepted else 0.0)
+    a, f = np.array(late["apprend"]), np.array(late["fixe"])
+    return {"tirages": splits, "nuits": nights, "par_nuit": per_night,
+            "ajouts_nuits_4_7": {"apprend": round(float(a.mean()), 3), "fixe": round(float(f.mean()), 3)},
+            "apparie": paired_diff(a, f),
+            "renouvellement_top20": {k: round(float(np.mean(v)), 3) for k, v in renewal.items() if v}}
+
+
 def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], pools: dict[str, Callable[[str], list[Item]]],
-                   draws: int = DRAWS) -> dict:
-    """readers : lecteur → (livres, notes). pools : nom → fonction (lecteur → distracteurs)."""
+                   draws: int = DRAWS, reactions: dict[str, tuple[list[tuple[int, Item]], list[Item]]] | None = None) -> dict:
+    """readers : lecteur → (livres, notes). pools : nom → fonction (lecteur → distracteurs).
+    reactions : lecteur → (livres ajoutés à la wishlist, livres écartés), pour la mesure « refus contre ajouts »."""
     results: dict = {}
     mmr: dict = {}
+    learning: dict = {}
+    refusals: dict = {}
+    for uid, (added, refused) in (reactions or {}).items():
+        if added and refused and uid in readers:
+            refusals[uid[:8]] = refusals_vs_adds(readers[uid][0], added, refused)
     comparisons: dict = {}  # pool → protocole → hasard exact et tests appariés
     used: dict = {}  # pool → protocole → [{pool, distracteurs, ignore} par lecteur] : le rapport affiche le n réel
     for pool_name, make_pool in pools.items():
@@ -312,6 +448,7 @@ def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], po
                     ranks[name] += r
                 if protocol == "livre" and pool_name == "difficile":
                     mmr[uid[:8]] = mmr_effect(reader, ratings, pool, draws=draws)
+                    learning[uid[:8]] = simulate_learning(reader, pool)
             if ranks["moteur"]:
                 arrays = {name: np.array(r) for name, r in ranks.items()}
                 results.setdefault(pool_name, {})[protocol] = {name: summarize(a) for name, a in arrays.items()}
@@ -322,7 +459,8 @@ def run_evaluation(readers: dict[str, tuple[list[Item], list[float | None]]], po
                     "apparie_ndcg@10": {name: paired_diff(ref["ndcg"], per_book(a)["ndcg"])
                                         for name, a in arrays.items() if name not in ("moteur", "hasard")},
                 }
-    return {"resultats": results, "comparaisons": comparisons, "mmr": mmr, "pools": used}
+    return {"resultats": results, "comparaisons": comparisons, "mmr": mmr, "pools": used,
+            "refus_contre_ajouts": refusals, "apprentissage_simule": learning}
 
 
 # ───────── Rapport ─────────
@@ -373,6 +511,27 @@ def markdown(res: dict) -> str:
             a, b = eff["lambda=0.75"], eff["lambda=1"]
             lines.append(f"*MMR (vrais candidats) : Hit@10 {_fmt(a['hit_rate@10'])} avec MMR contre {_fmt(b['hit_rate@10'])} sans ; "
                          f"diversité du top 10 {_fmt(a['diversite_top10'])} contre {_fmt(b['diversite_top10'])}.*")
+            if (c := eff.get("calibre")) and "ecart_themes_top10" in a:
+                lines.append(f"*Calibration des thèmes (en plus du MMR) : Hit@10 {_fmt(c['hit_rate@10'])} contre {_fmt(a['hit_rate@10'])} ; "
+                             f"écart aux thèmes du lecteur {_fmt(c['ecart_themes_top10'])} contre {_fmt(a['ecart_themes_top10'])} (plus bas = plus fidèle) ; "
+                             f"auteurs distincts dans le top 10 {_fmt(c['auteurs_top10'])} contre {_fmt(a['auteurs_top10'])}.*")
+    for uid, r in res.get("refus_contre_ajouts", {}).items():
+        if r:
+            lo, hi = r["auc_moteur_ic95"]
+            d = r["apparie"]
+            lines.append(f"*Refus contre ajouts ({r['paires']} paires : {r['ajouts']} livres en wishlist × {r['refus']} « Pas pour moi ») : "
+                         f"le moteur classe l'ajout au-dessus du refus dans {_fmt(r['auc_moteur'])} des paires [{_fmt(lo)} – {_fmt(hi)}] "
+                         f"(hasard : 0,50), contre {_fmt(r['auc_sans_refus'])} s'il ignore les refus "
+                         f"(écart apparié {_signed(d['diff'])} [{_signed(d['ic95'][0])} ; {_signed(d['ic95'][1])}]).*")
+    for uid, sim in res.get("apprentissage_simule", {}).items():
+        if sim:
+            d = sim["apparie"]
+            shown = "démontré" if d["ic95"][0] > 0 else "pas démontré" if d["ic95"][1] >= 0 else "négatif"
+            ren = sim.get("renouvellement_top20", {})
+            lines.append(f"*Apprentissage simulé ({sim['tirages']} lecteurs fictifs, {sim['nuits']} nuits, {sim['par_nuit']} réactions par nuit) : "
+                         f"part d'ajouts des nuits 4 à 7 {_fmt(sim['ajouts_nuits_4_7']['apprend'])} en apprenant contre "
+                         f"{_fmt(sim['ajouts_nuits_4_7']['fixe'])} sans (écart {_signed(d['diff'])} [{_signed(d['ic95'][0])} ; {_signed(d['ic95'][1])}], gain {shown}) ; "
+                         f"renouvellement du top 20 d'une nuit à l'autre {_fmt(ren.get('apprend', 0))} contre {_fmt(ren.get('fixe', 0))}.*")
     p = res["parametres"]
     lines += ["", f"*Mesuré le {p['date'][:10]} (commit `{p['commit'][:7]}`, {p['lecteurs']} lecteur(s), modèle `{p['embeddings']}`). "
                   "Les livres cachés d'un même lecteur ne sont pas indépendants : avec un seul lecteur, ces intervalles décrivent "
@@ -531,7 +690,28 @@ def main() -> None:
         hard_cache[uid] = _embed_rows(rows, emb)
         return hard_cache[uid]
 
-    res = run_evaluation(readers, {"facile": lambda uid: easy, "difficile": hard_pool}, draws=args.draws)
+    # Refus contre ajouts : livres en wishlist et livres écartés (avec leurs détails), vectorisés pareil
+    # (titre, auteur, thèmes, sans résumé) pour ne pas avantager les uns.
+    from .text import book_chunks
+    try:
+        dismissed = sb.select("rec_dismissed", "user_id,rec_key,title,author,categories", order="user_id,rec_key")
+    except Exception as e:  # noqa: BLE001 — base sans détails des refus : mesure ignorée
+        log.warning("Refus indisponibles (%s) : mesure « refus contre ajouts » ignorée", type(e).__name__)
+        dismissed = []
+    reactions: dict[str, tuple[list[tuple[int, Item]], list[Item]]] = {}
+    for uid, rows in raw.items():
+        refused_rows = [d for d in dismissed if d["user_id"] == uid and d.get("title")]
+        wish = [(j, b) for j, b in enumerate(rows) if b["status"] == "wishlist"]
+        if not refused_rows or not wish:
+            continue
+        texts = [book_chunks(b["title"], b["author"], b["categories"], None) for _, b in wish]
+        texts += [book_chunks(d["title"], d.get("author") or "", d.get("categories") or [], None) for d in refused_rows]
+        vecs = emb.embed(texts)
+        added = [(j, _item(b["title"], b["author"], b["categories"], None, b["isbn"], v)) for (j, b), v in zip(wish, vecs[: len(wish)])]
+        refused = [_item(d["title"], d.get("author"), d.get("categories") or [], None, None, v) for d, v in zip(refused_rows, vecs[len(wish):])]
+        reactions[uid] = (added, refused)
+
+    res = run_evaluation(readers, {"facile": lambda uid: easy, "difficile": hard_pool}, draws=args.draws, reactions=reactions)
     res["parametres"] = {
         "date": datetime.now(timezone.utc).isoformat(),
         "commit": os.environ.get("GITHUB_SHA", "local"),
