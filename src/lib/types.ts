@@ -1,4 +1,4 @@
-export type Status = "wishlist" | "pile" | "en_cours" | "lu" | "abandonne";
+export type Status = "wishlist" | "pile" | "en_cours" | "lu" | "abandonne" | "collection";
 
 export const STATUSES: { id: Status; label: string; short: string }[] = [
   { id: "wishlist", label: "Wishlist", short: "Wishlist" },
@@ -6,6 +6,8 @@ export const STATUSES: { id: Status; label: string; short: string }[] = [
   { id: "en_cours", label: "En cours", short: "En cours" },
   { id: "lu", label: "Lu", short: "Lus" },
   { id: "abandonne", label: "Abandonné", short: "Abandonnés" },
+  // Possédé, pas prévu à la lecture, pas abandonné (beau livre, dictionnaire, souvenir…)
+  { id: "collection", label: "Dans ma collection", short: "Collection" },
 ];
 
 export const statusLabel = (s: Status) =>
@@ -50,6 +52,9 @@ export type BookCandidate = Pick<
   | "publishedYear"
   | "pageCount"
 >;
+
+/** Résultat d'une recherche de saga : numéro de tome et nom de série quand le catalogue les donne. */
+export type SagaHit = BookCandidate & { volume: number | null; seriesName: string | null };
 
 /** Langue de l'édition (code ISO, ex. « fr »), quand la source la fournit. */
 export type WithLanguage = { language?: string | null };

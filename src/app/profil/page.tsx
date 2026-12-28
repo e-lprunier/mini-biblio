@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { CalendarHeart, Check, Library, Copy, FileUp, Globe, HardDrive, Lock, LogOut, Newspaper, Users } from "lucide-react";
+import { useRef, useState } from "react";
+import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Globe, HardDrive, Loader2, Lock, LogOut, Newspaper, Users } from "lucide-react";
 import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { isCloud, supabase } from "@/lib/supabase";
@@ -10,6 +10,7 @@ import { Stats } from "@/components/Stats";
 import { ReadingGoal } from "@/components/ReadingGoal";
 import { LoansList } from "@/components/LoansList";
 import { Avatar } from "@/components/Avatar";
+import { AVATAR_TYPES } from "@/lib/avatar";
 import type { Profile } from "@/lib/types";
 import { DeleteAccount } from "./DeleteAccount";
 
@@ -105,7 +106,7 @@ export default function ProfilePage() {
 function ProfileHeader({ profile, email }: { profile: Profile; email: string }) {
   return (
     <header className="flex items-center gap-4">
-      <Avatar url={profile.avatarUrl} name={profile.displayName || profile.username} size={72} />
+      <AvatarEditor profile={profile} />
       <div className="min-w-0">
         <h1 className="gilt text-3xl leading-tight">{profile.displayName || profile.username}</h1>
         <p className="text-parchment-mute">@{profile.username}</p>
@@ -115,6 +116,59 @@ function ProfileHeader({ profile, email }: { profile: Profile; email: string }) 
         </p>
       </div>
     </header>
+  );
+}
+
+/** Photo de profil : un tap pour en choisir une, réduite à 256 px avant l'envoi. */
+function AvatarEditor({ profile }: { profile: Profile }) {
+  const { setAvatar } = useLibrary();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(file: File | null) {
+    setBusy(true);
+    setError(null);
+    setError(await setAvatar(file));
+    setBusy(false);
+  }
+
+  return (
+    <div className="flex shrink-0 flex-col items-center gap-1">
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        disabled={busy}
+        aria-label="Changer ma photo de profil"
+        className="relative rounded-full"
+      >
+        <Avatar url={profile.avatarUrl} name={profile.displayName || profile.username} size={72} />
+        <span className="absolute -bottom-0.5 -right-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-brass text-ink shadow">
+          {busy ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+        </span>
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={AVATAR_TYPES.join(",")}
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = ""; // pour pouvoir rechoisir la même image
+          if (f) void change(f);
+        }}
+      />
+      {profile.avatarUrl && !busy && (
+        <button type="button" onClick={() => change(null)} className="hit text-xs text-parchment-mute hover:text-parchment-dim">
+          Retirer
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="max-w-[9rem] text-center text-xs text-alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

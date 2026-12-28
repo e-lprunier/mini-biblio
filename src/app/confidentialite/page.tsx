@@ -7,7 +7,7 @@ const CONTACT = "prunier.louis1@gmail.com";
 
 export default function Confidentialite() {
   return (
-    <LegalPage title="Politique de confidentialité" updated="27 décembre 2026">
+    <LegalPage title="Politique de confidentialité" updated="28 décembre 2026">
       <p>
         Mini-biblio est une bibliothèque personnelle en ligne, gratuite et sans publicité, éditée à titre personnel par
         Louis Prunier. Cette page explique quelles données sont utilisées et pourquoi.
@@ -17,6 +17,7 @@ export default function Confidentialite() {
       <ul>
         <li><strong>Compte :</strong> votre adresse e-mail. Avec « Continuer avec Google », Google nous transmet aussi votre nom et votre photo de profil : ils ne sont pas recopiés dans votre profil Mini-biblio. Aucun autre accès à votre compte Google n&apos;est demandé.</li>
         <li><strong>Profil :</strong> le pseudo, le nom affiché, la bio et le choix public ou privé que vous renseignez.</li>
+        <li><strong>Photo de profil :</strong> si vous en choisissez une, elle est réduite à 256 × 256 pixels dans votre navigateur avant l&apos;envoi, puis enregistrée chez Supabase. Elle est visible, comme votre nom, par vos amis, par les personnes qui ouvrent votre lien d&apos;invitation ou votre profil public, et dans la recherche par pseudo. Quiconque connaît son adresse peut l&apos;afficher. Une nouvelle photo remplace l&apos;ancienne, « Retirer » l&apos;efface, et elle est supprimée avec votre compte.</li>
         <li><strong>Bibliothèque :</strong> les livres que vous ajoutez, leur statut, vos notes, vos avis et la page atteinte dans vos lectures en cours (elle n&apos;apparaît pas dans le fil de vos amis).</li>
         <li><strong>Citations et notes de lecture :</strong> les passages que vous recopiez, avec la page et votre note. Ils restent privés : ni vos amis ni les visiteurs de votre page publique ne les voient.</li>
         <li><strong>Prêts :</strong> le prénom ou le nom que vous saisissez pour la personne à qui vous prêtez un livre, et les dates de prêt et de retour. Ces informations restent privées ; la personne n&apos;est pas contactée. Ne saisissez que ce dont vous avez besoin pour vous en souvenir.</li>
@@ -60,13 +61,13 @@ export default function Confidentialite() {
 
       <h2>Hébergement et services tiers</h2>
       <ul>
-        <li><strong>Supabase</strong> (base de données et connexion), hébergé dans l&apos;Union européenne (Paris).</li>
+        <li><strong>Supabase</strong> (base de données, connexion et stockage des photos de profil), hébergé dans l&apos;Union européenne (Paris).</li>
         <li><strong>Vercel</strong> (hébergement du site et mesure d&apos;audience agrégée, sans cookie).</li>
         <li><strong>Cloudflare Turnstile</strong> (vérification anti-robot) sur les formulaires de connexion, d&apos;inscription et de mot de passe oublié : Cloudflare analyse des signaux techniques du navigateur pour distinguer un humain d&apos;un robot, sans cookie publicitaire.</li>
         <li><strong>Resend</strong> (envoi des e-mails) : quand vous créez un compte ou demandez un nouveau mot de passe, votre adresse e-mail et le lien à usage unique lui sont transmis pour vous envoyer le message. Aucun e-mail publicitaire n&apos;est envoyé.</li>
         <li><strong>Google</strong>, si vous choisissez la connexion avec Google.</li>
         <li><strong>Anthropic (Claude)</strong>, seulement si vous ajoutez un livre par photo : la photo, réduite, lui est envoyée pour lire le titre, l&apos;auteur et l&apos;ISBN. Mini-biblio ne l&apos;enregistre pas ; Anthropic la traite selon sa <a href="https://www.anthropic.com/legal/privacy" className="text-brass underline underline-offset-4">politique de confidentialité</a>.</li>
-        <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
+        <li><strong>Google Books, BnF et Open Library :</strong> les titres et ISBN que vous recherchez, ainsi que le nom et l&apos;auteur de vos sagas en cours pour trouver le tome suivant (une fois par semaine au plus), leur sont envoyés pour retrouver les informations des livres, sans aucune donnée personnelle.</li>
         <li><strong>GitHub :</strong> le calcul des recommandations tourne chaque nuit sur les serveurs de GitHub Actions. Il lit les titres, auteurs, thèmes et résumés de vos livres, ainsi que vos statuts et vos notes, pour calculer vos suggestions ; rien n&apos;y est conservé après le calcul et les journaux n&apos;affichent ni titre ni adresse. GitHub conserve aussi la sauvegarde de la base, faite chaque nuit : elle est chiffrée avant d&apos;être envoyée, ne peut être ouverte qu&apos;avec une clé gardée hors ligne par l&apos;éditeur, et chaque sauvegarde est effacée au bout de 30 jours.</li>
       </ul>
 

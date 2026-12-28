@@ -57,13 +57,16 @@ export function Books({
   view,
   variant = "library",
   linkable = true,
+  onOpen,
 }: {
   books: Book[];
   view: View;
   variant?: "library" | "wishlist";
   linkable?: boolean;
+  /** Livre d'un autre lecteur : un tap ouvre sa fiche en lecture seule. */
+  onOpen?: (book: Book) => void;
 }) {
-  if (view === "etagere") return <Shelf books={books} variant={variant} linkable={linkable} />;
+  if (view === "etagere") return <Shelf books={books} variant={variant} linkable={linkable} onPick={onOpen && ((b) => onOpen(b))} />;
   return (
     <div className="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-5">
       {books.map((b) => {
@@ -85,6 +88,8 @@ export function Books({
         );
         return linkable ? (
           <Link key={b.id} href={`/livre/${b.id}`} className="group">{inner}</Link>
+        ) : onOpen ? (
+          <button key={b.id} type="button" onClick={() => onOpen(b)} className="group text-left" aria-label={`${b.title} — ${b.author}`}>{inner}</button>
         ) : (
           <div key={b.id} className="group" title={`${b.title} — ${b.author}`}>{inner}</div>
         );

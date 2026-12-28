@@ -5,7 +5,7 @@ import type { Book } from "@/lib/types";
 const readingKey = (b: Book) => `${b.startedAt ?? b.updatedAt.slice(0, 10)}|${b.updatedAt}`;
 
 /** Répartition des livres dans la pièce : wishlist à gauche, lectures en cours sur la table (la plus récente d'abord),
-    le reste (à lire, lus, abandonnés) dans « Ma bibliothèque » à droite. */
+    le reste (à lire, lus, collection, abandonnés) dans « Ma bibliothèque » à droite. */
 export function useRoomShelves(books: Book[]) {
   const wishlist = useMemo(() => books.filter((b) => b.status === "wishlist"), [books]);
   const reading = useMemo(
@@ -17,6 +17,7 @@ export function useRoomShelves(books: Book[]) {
       [
         { label: "À lire", books: books.filter((b) => b.status === "pile") },
         { label: "Lus", books: books.filter((b) => b.status === "lu") },
+        { label: "Ma collection", books: books.filter((b) => b.status === "collection") },
         { label: "Abandonnés", books: books.filter((b) => b.status === "abandonne") },
       ].filter((s) => s.books.length > 0),
     [books],

@@ -1,6 +1,7 @@
 import "server-only";
-import type { BookCandidate, WithLanguage } from "./types";
+import type { BookCandidate, SagaHit, WithLanguage } from "./types";
 import { cleanIsbn, normalize } from "./normalize";
+import { fromBnfMarc } from "./bnfMarc";
 
 /* Recherche de métadonnées côté serveur, en combinant trois sources :
    - Google Books : la plus complète (résumés, couvertures, nouveautés), mais exige une clé d'API ;
@@ -31,6 +32,8 @@ interface GBVolume {
     publishedDate?: string; description?: string; categories?: string[]; pageCount?: number; language?: string;
     industryIdentifiers?: { type: string; identifier: string }[];
     imageLinks?: { thumbnail?: string; smallThumbnail?: string };
+    /** Série (Google ne donne pas son nom, seulement un identifiant et le numéro du tome). */
+    seriesInfo?: { bookDisplayNumber?: string; volumeSeries?: { seriesId?: string; orderNumber?: number }[] };
   };
 }
 
@@ -58,12 +61,17 @@ function fromGoogle(item: GBVolume): (BookCandidate & WithLanguage) | null {
 
 export const hasGoogleKey = () => Boolean(process.env.GOOGLE_BOOKS_API_KEY);
 
-export async function google(q: string, max: number, lang?: string): Promise<(BookCandidate & WithLanguage)[]> {
+async function googleItems(q: string, max: number, extra = ""): Promise<GBVolume[]> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   if (!key) return [];
-  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${lang ? `&langRestrict=${lang}` : ""}&key=${key}`);
+  const r = await get(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books${extra}&key=${key}`);
   const data = (await r?.json().catch(() => null)) as { items?: GBVolume[] } | null;
-  const out = (data?.items ?? []).map(fromGoogle).filter((b): b is BookCandidate & WithLanguage => !!b);
+  return data?.items ?? [];
+}
+
+export async function google(q: string, max: number, lang?: string): Promise<(BookCandidate & WithLanguage)[]> {
+  const items = await googleItems(q, max, lang ? `&langRestrict=${lang}` : "");
+  const out = items.map(fromGoogle).filter((b): b is BookCandidate & WithLanguage => !!b);
   return lang ? out.filter((b) => !b.language || b.language === lang) : out;
 }
 
@@ -127,6 +135,16 @@ async function bnf(cql: string, max: number): Promise<BookCandidate[]> {
   const r = await get(url, 8000);
   const xml = (await r?.text().catch(() => "")) ?? "";
   return xml.split("<srw:record>").slice(1).map(fromBnf).filter((b): b is BookCandidate => !!b);
+}
+
+/* ───────── BnF, notices complètes (UNIMARC) : la série et le numéro du tome ───────── */
+
+async function bnfMarc(cql: string, max: number): Promise<SagaHit[]> {
+  const url = `https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=unimarcxchange&maximumRecords=${max}&query=${encodeURIComponent(cql)}`;
+  // Notices complètes, lentes (8 à 16 s mesurés) : cette recherche tourne en arrière-plan, une fois par semaine et par saga.
+  const r = await get(url, 20_000);
+  const xml = (await r?.text().catch(() => "")) ?? "";
+  return xml.split("<srw:record>").slice(1).map(fromBnfMarc).filter((b): b is SagaHit => !!b);
 }
 
 /* ───────── Open Library ───────── */
@@ -228,4 +246,57 @@ export async function search(q: string, max = 10): Promise<BookCandidate[]> {
     .slice(0, max)
     .map((x) => x.c)
     .map((c) => ({ ...empty(), ...c }));
+}
+
+/* ───────── Tome suivant d'une saga ───────── */
+
+/** Livres d'une saga cherchés par AUTEUR + NOM DE SAGA (et non par le titre du tome 1),
+ *  avec le numéro de tome quand le catalogue le donne (BnF : zone série ; Google : seriesInfo),
+ *  plus les livres récents du même auteur, pour proposer « Est-ce la suite ? » en dernier recours. */
+export async function sagaSearch(name: string, author: string, index: number): Promise<SagaHit[]> {
+  const clean = (s: string) => s.replace(/["()]/g, " ").replace(/\s+/g, " ").trim();
+  const saga = clean(name);
+  const surname = clean(author.split(/[,;&]| et /)[0]).split(" ").pop() ?? "";
+  if (saga.length < 2 || surname.length < 2) return [];
+  const byAuthor = `bib.author all "${surname}" and bib.doctype any "a"`;
+  const [ba, bb, bc, g, gNew, o] = await Promise.all([
+    bnfMarc(`${byAuthor} and bib.anywhere all "${saga}"`, 15),
+    // L'index « titre » couvre aussi la série (zone 461) : « Naruto » + « 2 » donne bien le tome 2, pas 10 tomes au hasard.
+    bnfMarc(`${byAuthor} and bib.title all "${saga}" and bib.title all "${index}"`, 6),
+    bnfMarc(byAuthor, 15),
+    googleItems(`inauthor:"${surname}" ${saga}`, 20),
+    googleItems(`inauthor:"${surname}"`, 20, "&orderBy=newest"),
+    openLibrary(`q=${encodeURIComponent(saga)}&author=${encodeURIComponent(surname)}`, 20),
+  ]);
+
+  // Google ne nomme pas la série : c'est celle d'un résultat dont le titre contient le nom de la saga.
+  const key = normalize(saga);
+  const gAll = [...g, ...gNew];
+  const ids = new Set(
+    gAll
+      .filter((it) => normalize(`${it.volumeInfo?.title ?? ""} ${it.volumeInfo?.subtitle ?? ""}`).includes(key))
+      .flatMap((it) => it.volumeInfo?.seriesInfo?.volumeSeries?.map((v) => v.seriesId) ?? []),
+  );
+  const fromG = gAll.flatMap((it): SagaHit[] => {
+    const b = fromGoogle(it);
+    if (!b) return [];
+    const si = it.volumeInfo?.seriesInfo;
+    const vs = si?.volumeSeries?.find((v) => v.seriesId && ids.has(v.seriesId));
+    const n = vs ? (vs.orderNumber ?? Number(si?.bookDisplayNumber)) : NaN;
+    const { language: _language, ...rest } = b; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return [{ ...rest, volume: Number.isFinite(n) && n > 0 ? n : null, seriesName: Number.isFinite(n) && n > 0 ? saga : null }];
+  });
+  const fromO = o.map((b): SagaHit => ({ ...empty(), ...b, volume: null, seriesName: null }));
+
+  // Une seule fois chaque édition (ISBN), la notice qui porte la série en premier.
+  const seen = new Set<string>();
+  return [...ba, ...bb, ...fromG, ...bc, ...fromO]
+    .sort((a, b) => Number(b.volume != null) - Number(a.volume != null))
+    .filter((h) => {
+      const k = h.isbn ?? `${normalize(h.title)}|${h.publishedYear ?? ""}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .slice(0, 60);
 }

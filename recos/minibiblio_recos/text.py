@@ -12,9 +12,64 @@ def normalize(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
 
+_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+          "xi": 11, "xii": 12, "xiii": 13, "xiv": 14, "xv": 15}
+_NUM = r"(\d{1,4}|[ivx]{1,4}(?![a-z]))"
+# Mêmes motifs que `volumeNumbers` côté app : « Tome 3 », « Tomes 3 & 4 », « vol. 2 », « T3 », « #3 »…
+_VOLUME = re.compile(
+    r"(?:\b(?:tomes?|vol(?:ume)?s?|livres?|book|parties?|part|episodes?)\b\.?|\bt\.?(?=\s?\d)|\bno\.?(?=\s?\d)|n°|#)\s*"
+    + _NUM + r"((?:\s*(?:&|et|and|,|-|à|a|to)\s*" + _NUM + r"(?![\d/]))*)"
+)
+_OF_TOTAL = re.compile(r"(?:^|[^\d/])(\d{1,4})\s*/\s*\d{1,4}(?![\d/])")  # « 3/72 »
+_ROMAN_AFTER_COMMA = re.compile(r",\s+([ivx]{1,4})\s*(?=[:\-–—(]|$)")  # « Harry Potter, II : … »
+
+
+def _fold(s: str) -> str:
+    s = unicodedata.normalize("NFD", s or "")
+    return "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
+
+
+def _to_number(raw: str) -> int | None:
+    return int(raw) if raw.isdigit() else _ROMAN.get(raw)
+
+
+def volume_numbers(title: str | None) -> tuple[int, ...]:
+    """Numéros de tome lus dans un titre, triés : « (Tomes 5 & 6) » → (5, 6) ; () si aucun."""
+    t = _fold(title or "")
+    found: set[int] = set()
+
+    def add(raw: str) -> None:
+        n = _to_number(raw)
+        if n is not None and n <= 9999:
+            found.add(n)
+
+    for m in _VOLUME.finditer(t):
+        add(m.group(1))
+        for more in re.finditer(_NUM, m.group(2)):
+            add(more.group(1))
+    for m in _OF_TOTAL.finditer(t):
+        add(m.group(1))
+    for m in _ROMAN_AFTER_COMMA.finditer(t):
+        add(m.group(1))
+    return tuple(sorted(found))
+
+
+def same_volumes(a: str, b: str) -> bool:
+    """Faux dès que les numéros de tome diffèrent ; un titre sans numéro ne vaut que pour le tome 1."""
+    va, vb = volume_numbers(a), volume_numbers(b)
+    if not va or not vb:
+        other = va or vb
+        return other in ((), (1,))
+    return va == vb
+
+
 def core_title(title: str) -> str:
-    """Titre sans sous-titre : « Le Prince — Édition prestige » → « le prince »."""
-    return normalize(re.split(r"\s[:—–-]\s|\s\(", title or "")[0])
+    """Titre sans sous-titre ni numéro de tome : « Le Prince — Édition prestige » → « le prince »,
+    « Naruto, Vol. 1 » → « naruto ». Les numéros se comparent à part, avec `same_volumes`."""
+    head = _fold(re.split(r"\s[:—–-]\s|\s\(", title or "")[0])
+    for pattern in (_VOLUME, _OF_TOTAL, _ROMAN_AFTER_COMMA):
+        head = pattern.sub(" ", head)
+    return normalize(head)
 
 
 def last_name(author: str) -> str:

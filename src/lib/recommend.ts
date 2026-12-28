@@ -1,6 +1,6 @@
 import "server-only";
 import type { Book, BookCandidate, Recommendation } from "./types";
-import { findMatch, normalize, toIsbn13, cleanIsbn } from "./normalize";
+import { findMatch, normalize, sameVolumes, toIsbn13, cleanIsbn } from "./normalize";
 import { google, hasGoogleKey, search } from "./sources";
 
 /* Recommandations niveau 1 : « même auteur » et « même thème ».
@@ -21,7 +21,7 @@ function weight(b: SeedBook) {
   if (b.rating) return Math.max(0, b.rating - 2.5);
   if (b.status === "lu" || b.status === "en_cours") return 0.5;
   if (b.status === "wishlist" || b.status === "pile") return 0.3; // une envie dit aussi quelque chose
-  return 0;
+  return 0; // « Dans ma collection » : possédé sans intention de lecture, ne dit rien des goûts
 }
 
 // Catégories trop vagues pour être utiles
@@ -80,10 +80,15 @@ export async function recommend(books: SeedBook[], dismissed: string[], max = 40
   const owned = books.map((b) => ({ ...b, id: "", coverUrl: null, summary: null, publisher: null, publishedYear: null, pageCount: null, owned: true, review: null, startedAt: null, finishedAt: null, createdAt: "", updatedAt: "" })) as Book[];
   const banned = new Set(dismissed);
   // Titres déjà présents : on écarte aussi leurs autres éditions (« Le Prince — Édition prestige »…)
-  const ownedTitles = books.map((b) => normalize(b.title.split(/\s[:—–-]\s/)[0])).filter((t) => t.length >= 6);
+  // … mais pas les autres tomes d'une saga (« Naruto, tome 2 » n'est pas une édition de « Naruto, tome 1 »).
+  const ownedTitles = books
+    .map((b) => ({ core: normalize(b.title.split(/\s[:—–-]\s/)[0]), full: b.title }))
+    .filter((o) => o.core.length >= 6);
   const isOtherEdition = (title: string) => {
     const t = normalize(title);
-    return ownedTitles.some((o) => t === o || t.startsWith(o + " ") || t.endsWith(" " + o) || t.includes(" " + o + " "));
+    return ownedTitles.some(
+      (o) => (t === o.core || t.startsWith(o.core + " ") || t.endsWith(" " + o.core) || t.includes(" " + o.core + " ")) && sameVolumes(title, o.full),
+    );
   };
   const best = new Map<string, Recommendation>();
 

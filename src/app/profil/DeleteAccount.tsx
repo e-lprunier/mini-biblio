@@ -28,6 +28,12 @@ export function DeleteAccount() {
     setBusy(true);
     setError(null);
     const sb = supabase();
+    // La photo de profil d'abord : après la suppression, le compte ne peut plus toucher à son dossier.
+    const me = (await sb.auth.getSession()).data.session?.user.id;
+    if (me) {
+      const { data: files } = await sb.storage.from("avatars").list(me, { limit: 100 });
+      if (files?.length) await sb.storage.from("avatars").remove(files.map((f) => `${me}/${f.name}`));
+    }
     const { error: err } = await sb.rpc("delete_my_account");
     if (err) {
       setBusy(false);

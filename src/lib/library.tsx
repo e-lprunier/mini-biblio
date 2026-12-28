@@ -8,6 +8,7 @@ import { LocalRepo, SupabaseRepo, type BookRepo } from "./repo";
 import { isCloud, supabase } from "./supabase";
 import { lookupIsbn } from "./lookup";
 import { API_REFUSED } from "./apiFetch";
+import { checkAvatarSource, toAvatar } from "./avatar";
 
 interface LibraryCtx {
   ready: boolean;
@@ -15,6 +16,8 @@ interface LibraryCtx {
   session: Session | null;
   profile: Profile | null;
   saveProfile(p: Partial<Profile>): Promise<string | null>;
+  /** Nouvelle photo de profil (null : revenir à l'initiale). Renvoie un message d'erreur, ou null. */
+  setAvatar(file: File | null): Promise<string | null>;
   books: Book[];
   error: string | null;
   dismissError(): void;
@@ -66,7 +69,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** Règles automatiques quand un livre change de statut. */
 export function statusPatch(book: Book, status: Status): Partial<Book> {
   const p: Partial<Book> = { status };
-  if (status === "pile") p.owned = true;
+  if (status === "pile" || status === "collection") p.owned = true;
   if (status === "en_cours" && !book.startedAt) p.startedAt = today();
   if (status === "lu") {
     if (!book.finishedAt) p.finishedAt = today();
@@ -182,6 +185,42 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       const { data, error } = await supabase().from("profiles").update(row).eq("id", session.user.id).select().single();
       if (error) return error.code === "23505" ? "Ce pseudo est déjà pris." : error.code === "23514" ? "Pseudo invalide : 3 à 30 caractères, minuscules, chiffres, « . » ou « _ »." : error.message;
       setProfile(fromProfileRow(data as ProfileRow));
+      return null;
+    },
+    [session],
+  );
+
+  const setAvatar = useCallback(
+    async (file: File | null) => {
+      if (!isCloud || !session) return "Non connecté";
+      const sb = supabase();
+      const me = session.user.id;
+      let url: string | null = null;
+      let path: string | null = null;
+      if (file) {
+        const refused = checkAvatarSource(file);
+        if (refused) return refused;
+        let img;
+        try {
+          img = await toAvatar(file);
+        } catch {
+          return "Impossible de lire cette image. Essaie avec une autre photo.";
+        }
+        path = `${me}/avatar-${Date.now()}.${img.ext}`;
+        const up = await sb.storage.from("avatars").upload(path, img.blob, { contentType: img.blob.type, cacheControl: "31536000", upsert: false });
+        if (up.error) return "L'envoi de la photo a échoué. Vérifie ta connexion et réessaie.";
+        url = sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
+      }
+      const { error } = await sb.rpc("set_my_avatar", { p_url: url });
+      if (error) {
+        if (path) await sb.storage.from("avatars").remove([path]);
+        return "La photo n'a pas pu être enregistrée. Réessaie dans un moment.";
+      }
+      setProfile((p) => (p ? { ...p, avatarUrl: url } : p));
+      // Ménage : les anciennes photos du dossier ne servent plus.
+      const { data: files } = await sb.storage.from("avatars").list(me, { limit: 100 });
+      const old = (files ?? []).map((f) => `${me}/${f.name}`).filter((p) => p !== path);
+      if (old.length) await sb.storage.from("avatars").remove(old);
       return null;
     },
     [session],
@@ -423,6 +462,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     // Profil et livres d'un autre compte (avant déconnexion) ne sont jamais exposés (F5).
     profile: isCloud && profile?.id === uid ? profile : null,
     saveProfile,
+    setAvatar,
     readingGoal,
     setReadingGoal,
     books: loaded ? books : [],

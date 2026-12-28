@@ -92,6 +92,29 @@ export function groupSagas(books: Book[]): Saga[] {
     .sort((a, b) => Number(b.ongoing) - Number(a.ongoing) || a.name.localeCompare(b.name, "fr"));
 }
 
+/** Noms des sagas du lecteur, une seule fois chacune malgré la casse ou les accents (« Dune » = « dune »),
+ *  avec l'orthographe qu'il a choisie de préférence à celle lue dans un titre. */
+export function knownSagaNames(books: Book[]): string[] {
+  return groupSagas(books)
+    .map((g) => g.name)
+    .sort((a, b) => a.localeCompare(b, "fr"));
+}
+
+/** Sagas proposées pendant la saisie : début de mot d'abord, puis le reste ; jamais le nom déjà tapé tel quel. */
+export function suggestSagas(known: string[], typed: string, max = 6): string[] {
+  const q = seriesKey(typed);
+  if (!q) return known.slice(0, max);
+  const starts = known.filter((n) => seriesKey(n).startsWith(q) || seriesKey(n).includes(" " + q));
+  const contains = known.filter((n) => !starts.includes(n) && seriesKey(n).includes(q));
+  return [...starts, ...contains].filter((n) => n !== typed.trim()).slice(0, max);
+}
+
+/** Nom à enregistrer : celui d'une saga existante s'il n'en diffère que par la casse ou les accents. */
+export function canonicalSagaName(typed: string, known: string[]): string {
+  const k = seriesKey(typed);
+  return known.find((n) => seriesKey(n) === k) ?? typed.trim();
+}
+
 /** Les deux auteurs partagent-ils un nom de famille ? (« J.K. Rowling » ~ « Rowling, J. K. ») */
 export function sameAuthor(a: string, b: string): boolean {
   const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 2));
@@ -109,4 +132,51 @@ export function pickTome<T extends { title: string; author: string }>(results: T
       return s && seriesKey(s.name) === saga.key && s.index === index && sameAuthor(r.author, saga.author);
     }) ?? null
   );
+}
+
+type Hit = { title: string; author: string; publishedYear: number | null; volume?: number | null; seriesName?: string | null };
+
+/** Numéro de tome d'un résultat pour cette saga : la série du catalogue d'abord, sinon le titre
+ *  (« Naruto - Tome 2 », « Naruto 02 »). Null si rien ne le rattache à la saga. */
+export function volumeFor(hit: Hit, sagaKey: string): number | null {
+  // Le catalogue rattache ce livre à une série : on s'y fie, y compris quand c'est une autre
+  // (« Naruto, Konoha shinden » tome 2 n'est pas Naruto tome 2, même titré « Naruto »).
+  if (hit.volume != null && hit.seriesName) return seriesKey(hit.seriesName) === sagaKey ? hit.volume : null;
+  const s = parseSeries(hit.title);
+  if (s && seriesKey(s.name) === sagaKey) return s.index;
+  const m = normalize(hit.title).match(/^(.+?) (\d{1,3})$/);
+  return m && m[1] === sagaKey ? Number(m[2]) : null;
+}
+
+export type NextPick<T> = { book: T; sure: boolean } | null;
+
+/** Tome `index` de la saga parmi les résultats d'une recherche « auteur + saga ».
+ *  - sûr : un résultat du même auteur porte ce numéro (série du catalogue ou titre) ;
+ *  - à confirmer (« Est-ce la suite ? ») : sinon, le premier livre du même auteur paru depuis le dernier tome connu,
+ *    qui n'est ni un tome déjà numéroté, ni une réédition d'un tome qu'on a, ni écarté (`skip`). */
+export function pickNext<T extends Hit>(
+  hits: T[],
+  saga: Pick<Saga, "key" | "author" | "tomes">,
+  index: number,
+  skip: (h: T) => boolean = () => false,
+): NextPick<T> {
+  const mine = hits.filter((h) => sameAuthor(h.author, saga.author) && !skip(h));
+  const exact = mine
+    .filter((h) => volumeFor(h, saga.key) === index)
+    .sort((a, b) => Number(b.volume != null) - Number(a.volume != null) || (a.publishedYear ?? 9999) - (b.publishedYear ?? 9999));
+  if (exact.length) return { book: exact[0], sure: true };
+
+  const years = saga.tomes.map((t) => t.book.publishedYear).filter((y): y is number => !!y);
+  if (!years.length) return null;
+  const lastYear = Math.max(...years);
+  // Titres des tomes connus : les miens, et ceux que les catalogues numérotent (une réédition sans série n'est pas la suite).
+  const known = [...saga.tomes.map((t) => t.book.title), ...mine.filter((h) => volumeFor(h, saga.key) != null).map((h) => h.title)].map(normalize);
+  const guess = mine
+    .filter((h) => volumeFor(h, saga.key) == null && (h.publishedYear ?? 0) >= lastYear)
+    .filter((h) => {
+      const t = normalize(h.title);
+      return t !== saga.key && !known.some((k) => t === k || t.startsWith(`${k} `) || k.startsWith(`${t} `));
+    })
+    .sort((a, b) => (a.publishedYear ?? 0) - (b.publishedYear ?? 0));
+  return guess.length ? { book: guess[0], sure: false } : null;
 }

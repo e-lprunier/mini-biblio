@@ -12,6 +12,7 @@ import type { Book, Profile } from "@/lib/types";
 import { Avatar } from "@/components/Avatar";
 import { Stats } from "@/components/Stats";
 import { Books, ViewToggle, useView } from "@/components/Books";
+import { FriendBook } from "@/components/FriendBook";
 import { blockUser, removeFriend, respond, sendRequest } from "@/lib/friends";
 
 /** Lien avec le lecteur affiché (fonction profile_lookup, migration 0005) ; null si non connecté. */
@@ -24,6 +25,7 @@ export function PublicProfile() {
   const [state, setState] = useState<State>({ status: "loading" });
   const [view, setView] = useView();
   const [version, setVersion] = useState(0); // recharge après une action (ami accepté, bloqué…)
+  const [opened, setOpened] = useState<Book | null>(null);
   useDocumentTitle("profile" in state ? state.profile.displayName || `@${state.profile.username}` : `@${username}`);
 
   useEffect(() => {
@@ -98,15 +100,16 @@ export function PublicProfile() {
             <ViewToggle view={view} onChange={setView} />
           </div>
           {state.books.some((b) => b.status !== "wishlist") && (
-            <Books books={state.books.filter((b) => b.status !== "wishlist")} view={view} linkable={mine} />
+            <Books books={state.books.filter((b) => b.status !== "wishlist")} view={view} linkable={mine} onOpen={mine ? undefined : setOpened} />
           )}
           {state.books.some((b) => b.status === "wishlist") && (
             <section className="space-y-3">
               <h2 className="gilt text-2xl">Sa wishlist</h2>
-              <Books books={state.books.filter((b) => b.status === "wishlist")} view={view} variant="wishlist" linkable={mine} />
+              <Books books={state.books.filter((b) => b.status === "wishlist")} view={view} variant="wishlist" linkable={mine} onOpen={mine ? undefined : setOpened} />
             </section>
           )}
           {state.books.length === 0 && <p className="py-10 text-center italic text-parchment-mute">Les étagères sont encore vides.</p>}
+          {!mine && <FriendBook book={opened} owner={profile.displayName || `@${profile.username}`} onClose={() => setOpened(null)} />}
         </>
       )}
     </div>
