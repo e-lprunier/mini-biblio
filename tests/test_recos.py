@@ -99,7 +99,10 @@ class FakeSB:
 
     def insert(self, table, rows):
         self.calls.append(("insert", table, len(rows)))
-        self.inserted += rows
+        self.tables = getattr(self, "tables", {})
+        self.tables.setdefault(table, []).extend(rows)
+        if table == "recommendations":
+            self.inserted += rows
 
     def update(self, table, match, values):
         self.calls.append(("update", table, match, values))
@@ -245,7 +248,8 @@ def _books(emb):
 def test_recos_are_upserted_before_stale_ones_are_deleted():
     emb, sb = FakeEmbedder(), FakeSB()
     run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False, now="2026-12-27T03:23:00+00:00")
-    assert [c[0] for c in sb.calls] == ["insert", "delete"]
+    # écrire les nouvelles, effacer les anciennes, puis garder la trace de ce qui a été montré (lot R3)
+    assert [(c[0], c[1]) for c in sb.calls] == [("insert", "recommendations"), ("delete", "recommendations"), ("insert", "rec_shown")]
     assert sb.calls[1][2] == {"user_id": "eq.u1", "computed_at": "lt.2026-12-27T03:23:00+00:00"}
     assert all(r["computed_at"] == "2026-12-27T03:23:00+00:00" for r in sb.inserted)
 
@@ -770,3 +774,192 @@ def test_insert_without_the_new_columns_when_the_base_is_not_migrated():
     emb, sb = FakeEmbedder(), OldTableSB()
     n = run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False)
     assert n > 0 and all("source" not in r and "rank" not in r for r in sb.inserted)
+
+
+# ───────── R3 : apprendre des réactions, calibrer les thèmes ─────────
+
+from minibiblio_recos import learn
+from minibiblio_recos.engine import rank as _rank, theme_distribution
+
+
+def _x(prox, source="similarite", rank=0, same_author=False, shared=0.0, recent=False):
+    return learn.features(prox, source, same_author, shared, recent, rank)
+
+
+def test_without_reactions_the_learned_relevance_is_exactly_the_old_proximity():
+    X = np.stack([_x(0.1, "amis", 3), _x(0.7, "auteur", 0, True, 1.0, True), _x(-0.2)])
+    assert np.allclose(learn.adjusted_relevance(learn.PRIOR, X), [0.1, 0.7, -0.2])
+    pooled, per_user = learn.fit_models({})
+    assert np.allclose(pooled, learn.PRIOR) and per_user == {}
+    assert np.allclose(learn.fit(np.zeros((0, learn.N)), np.zeros(0), np.zeros(0), learn.PRIOR, 5.0), learn.PRIOR)
+
+
+def _history(uid, n, liked_source, refused_source, start=0):
+    shown, events = [], []
+    for i in range(n):
+        for src, ev in ((liked_source, "wishlist"), (refused_source, "ecartee")):
+            key = f"{uid}-{src}-{i + start}"
+            shown.append({"user_id": uid, "rec_key": key, "day": "2026-12-01", "features": list(_x(0.4, src, i % 5)), "features_version": learn.FEATURES_VERSION})
+            events.append({"user_id": uid, "rec_key": key, "event": "affichee", "day": "2026-12-01"})
+            events.append({"user_id": uid, "rec_key": key, "event": ev, "day": "2026-12-01"})
+    return shown, events
+
+
+def test_a_reader_who_adds_friends_books_and_refuses_author_books_gets_a_model_that_follows():
+    shown, events = _history("u1", 6, "amis", "auteur")
+    samples = learn.samples_by_user(shown, events)
+    assert samples["u1"].explicit == 12
+    pooled, per_user = learn.fit_models(samples)
+    assert np.allclose(pooled, learn.PRIOR)  # 12 réactions en tout : pas assez pour le modèle commun (20)
+    w = per_user["u1"]
+    a, b = learn.adjusted_relevance(w, np.stack([_x(0.4, "amis"), _x(0.4, "auteur")]))
+    assert a > 0.4 > b  # à proximité égale, le livre d'ami passe devant, celui de l'auteur derrière
+    # régularisation : quelques réactions déplacent le modèle sans le renverser — la proximité compte toujours
+    assert w[learn.PROXIMITY] > 4
+
+
+def test_the_pooled_model_needs_enough_reactions_and_readers_without_their_own_get_it():
+    s1, e1 = _history("u1", 6, "amis", "auteur")
+    s2, e2 = _history("u2", 6, "amis", "auteur")
+    s3, e3 = _history("u3", 1, "amis", "auteur")
+    pooled, per_user = learn.fit_models(learn.samples_by_user(s1 + s2 + s3, e1 + e2 + e3))
+    assert not np.allclose(pooled, learn.PRIOR)  # 26 réactions franches
+    assert set(per_user) == {"u1", "u2"}  # u3 (2 réactions) prend le modèle commun
+
+
+def test_labels_and_features_of_the_right_night():
+    assert learn.label([{"event": "ecartee"}, {"event": "wishlist"}]) == learn.WISHLIST
+    assert learn.label([{"event": "affichee", "day": "2026-12-01"}]) is None  # vu une seule fois : pas encore un signal
+    assert learn.label([{"event": "affichee", "day": "2026-12-01"}, {"event": "affichee", "day": "2026-12-02"}]) == learn.IGNORED
+    assert learn.label([{"event": "ouverte"}, {"event": "affichee", "day": "x"}]) == learn.OPENED
+
+    shown = [
+        {"user_id": "u", "rec_key": "k", "day": "2026-12-01", "features": list(_x(0.1)), "features_version": learn.FEATURES_VERSION},
+        {"user_id": "u", "rec_key": "k", "day": "2026-12-05", "features": list(_x(0.3)), "features_version": learn.FEATURES_VERSION},
+        {"user_id": "u", "rec_key": "k", "day": "2026-12-09", "features": list(_x(0.9)), "features_version": learn.FEATURES_VERSION},
+        {"user_id": "u", "rec_key": "old", "day": "2026-12-01", "features": [1.0, 0.5], "features_version": "f0"},
+    ]
+    events = [{"user_id": "u", "rec_key": "k", "event": "wishlist", "day": "2026-12-06"},
+              {"user_id": "u", "rec_key": "old", "event": "wishlist", "day": "2026-12-06"},
+              {"user_id": "u", "rec_key": "jamais-montre-la-nuit", "event": "ecartee", "day": "2026-12-06"}]
+    sm = learn.samples_by_user(shown, events)["u"]
+    assert len(sm.y) == 1 and sm.X[0][learn.PROXIMITY] == pytest.approx(0.3)  # la nuit d'avant l'ajout, pas celle d'après
+
+
+def test_position_bias_is_learned_but_not_used_to_rank():
+    X = np.stack([_x(0.4, rank=0), _x(0.4, rank=10)])
+    w = learn.PRIOR.copy()
+    w[learn.RANK] = -3.0  # « montré loin = moins ajouté »
+    a, b = learn.adjusted_relevance(w, X)
+    assert a == pytest.approx(b)
+
+
+def test_calibration_brings_back_a_liked_theme_that_pure_relevance_drowns():
+    # Le lecteur aime autant la politique que la cuisine ; les candidats les plus proches sont tous politiques.
+    target = theme_distribution([(2.0, ["politique"]), (2.0, ["cuisine"])])
+    assert target == {"politique": 0.5, "cuisine": 0.5}
+    rng = np.random.default_rng(0)
+    vecs = np.array([learn_unit(v) for v in rng.normal(size=(12, 8))])
+    prof = learn_unit(np.ones(8))
+    relevance = np.array([0.9, 0.88, 0.86, 0.84, 0.82, 0.8, 0.5, 0.48, 0.46, 0.44, 0.42, 0.4])
+    themes = [["politique"]] * 6 + [["cuisine"]] * 6
+    liked = [Liked("A", 1.0, prof)]
+    plain = [i for i, _, _ in _rank(prof, vecs, liked, k=4, lambda_=1.0, relevance=relevance)]
+    calibrated = [i for i, _, _ in _rank(prof, vecs, liked, k=4, lambda_=1.0, relevance=relevance, themes=themes, target=target, calibration=0.5)]
+    assert all(themes[i] == ["politique"] for i in plain)
+    assert sum(themes[i] == ["cuisine"] for i in calibrated) == 1  # compromis : la pertinence garde du poids
+    strong = [i for i, _, _ in _rank(prof, vecs, liked, k=4, lambda_=1.0, relevance=relevance, themes=themes, target=target, calibration=5.0)]
+    assert sum(themes[i] == ["cuisine"] for i in strong) == 2  # calibration forte : exactement la moitié
+    # sans thèmes chez le lecteur : aucune calibration, même ordre
+    assert [i for i, _, _ in _rank(prof, vecs, liked, k=4, lambda_=1.0, relevance=relevance, themes=themes, target={}, calibration=0.5)] == plain
+
+
+def learn_unit(v):
+    return v / np.linalg.norm(v)
+
+
+def test_engine_stores_what_it_showed_and_a_learned_model_changes_the_order():
+    emb, sb = FakeEmbedder(), FakeSB()
+    run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb, dry_run=False, day=_date(2026, 12, 28))
+    shown = sb.tables["rec_shown"]
+    recos = sb.inserted
+    assert [s["rec_key"] for s in shown] == [r["rec_key"] for r in recos]
+    assert all(len(s["features"]) == learn.N and s["features_version"] == learn.FEATURES_VERSION and s["day"] == "2026-12-28" for s in shown)
+    assert [s["features"][learn.RANK] for s in shown] == [pytest.approx(min(i, 40) / 20) for i in range(len(shown))]
+
+    # Un modèle qui pénalise fortement la proximité inverse le classement : la pertinence apprise est bien utilisée.
+    w = learn.PRIOR.copy()
+    w[learn.PROXIMITY] = -8.0
+    sb2 = FakeSB()
+    run.recommend_user("u1", _books(emb), set(), FakeGB(), emb, sb2, dry_run=False, day=_date(2026, 12, 28), model=w)
+    assert [r["title"] for r in sb2.inserted] != [r["title"] for r in recos]
+
+
+def test_load_social_trains_from_the_base_and_logs_numbers_only(caplog):
+    s1, e1 = _history("u1", 3, "amis", "auteur")
+
+    class TablesSB(FakeSB):
+        def select(self, table, columns, order="id", **filters):
+            return {"rec_events": e1, "rec_shown": s1}.get(table, [])
+
+    with caplog.at_level("INFO", logger="recos"):
+        social = run.load_social(TablesSB(), {"u1": [], "u2": []})
+    assert not np.allclose(social["u1"]["model"], learn.PRIOR)  # 6 réactions franches : modèle à lui
+    assert np.allclose(social["u2"]["model"], learn.PRIOR)
+    assert "u1-" not in caplog.text and "amis" not in caplog.text  # ni clé de livre ni source dans les journaux publics
+
+
+# ───────── R3 : évaluation hors ligne étendue ─────────
+
+def test_refusals_vs_adds_counts_pairs_without_leak_and_rewards_listening_to_refusals():
+    books, _ = _reader()
+    # Le lecteur a mis en wishlist deux livres politiques, mais a écarté des livres « politique + guerre ».
+    added = [(1, _it("Discours", "Machiavel", (1, 0.1, 0)))]
+    refused = [_it(f"Guerre {i}", f"G{i}", (0.95, 0, 0.3 + 0.01 * i)) for i in range(4)]
+    r = ev.refusals_vs_adds(books, added, refused)
+    assert r["paires"] == 4 and r["ajouts"] == 1 and r["refus"] == 4
+    assert 0 <= r["auc_sans_refus"] <= r["auc_moteur"] <= 1
+    assert set(r["apparie"]) == {"diff", "ic95"}
+    assert ev.refusals_vs_adds(books, [], refused) == {}
+
+
+def test_mmr_effect_reports_calibration_and_theme_gap():
+    books, ratings = _reader()
+    pool = _pool() + [_it(f"Politique {i}", f"P{i}", (1, 0, 0.05 * i), cats=["Politique"]) for i in range(10)]
+    eff = ev.mmr_effect(books, ratings, pool, draws=2, n_distractors=20)
+    assert set(eff) == {"lambda=0.75", "lambda=1", "calibre"}
+    for m in eff.values():
+        assert {"hit_rate@10", "diversite_top10", "auteurs_top10", "ecart_themes_top10"} <= set(m)
+    # le lecteur n'aime que la politique : un top 10 tout politique a un écart nul ou presque, un top 10 de sport un écart fort
+    target = {"politique": 1.0}
+    assert ev.theme_gap([_it("a", "x", (1, 0, 0), cats=["Politique"])], target) < 0.05
+    assert ev.theme_gap([_it("a", "x", (0, 1, 0), cats=["Sport"])], target) > 3
+
+
+def test_simulated_learning_is_paired_and_reproducible():
+    books, _ = _reader()
+    books = books + [_it(f"Essai {i}", f"E{i}", (0.8, 0.2 * (i % 2), 0.1 * i), 1.5, ["Politique"]) for i in range(4)]
+    pool = _pool(30) + [_it(f"Pol {i}", f"Q{i}", (1, 0.05 * (i % 4), 0.02 * i), cats=["Politique"]) for i in range(20)]
+    sim = ev.simulate_learning(books, pool, nights=5, per_night=3, splits=4)
+    assert sim["tirages"] == 4 and set(sim["ajouts_nuits_4_7"]) == {"apprend", "fixe"}
+    assert set(sim["renouvellement_top20"]) == {"apprend", "fixe"}
+    assert ev.simulate_learning(books, pool, nights=5, per_night=3, splits=4) == sim
+    assert ev.simulate_learning(books[:2], pool) == {}  # pas assez de livres aimés pour cacher la moitié
+
+
+def test_report_includes_the_r3_measures_and_still_reads_old_results():
+    books, ratings = _reader()
+    books = books + [_it(f"Essai {i}", f"E{i}", (0.8, 0.2 * (i % 2), 0.1 * i), 1.5, ["Politique"]) for i in range(4)]
+    ratings = ratings + [4, 4, 4, 4]
+    added = [(1, _it("Discours", "Machiavel", (1, 0.1, 0)))]
+    refused = [_it("Guerre", "G", (0.9, 0, 0.4))]
+    res = ev.run_evaluation({"u1": (books, ratings)}, {"facile": lambda uid: _pool(), "difficile": lambda uid: _pool()},
+                            draws=2, reactions={"u1": (added, refused)})
+    res["parametres"] = {"date": "2026-12-28", "commit": "abc1234", "lecteurs": 1, "embeddings": "m", "tirages": 2}
+    md = ev.markdown(res)
+    assert "Refus contre ajouts" in md and "Apprentissage simulé" in md and "Calibration des thèmes" in md
+    old = {k: v for k, v in res.items() if k not in ("refus_contre_ajouts", "apprentissage_simule")}
+    old["mmr"] = {u: {k: {kk: vv for kk, vv in m.items() if kk in ("hit_rate@10", "diversite_top10")} for k, m in e.items() if k != "calibre"}
+                  for u, e in res["mmr"].items()}
+    md_old = ev.markdown(old)  # ancien eval-results.json (artefact de la CI) : pas d'erreur, pas de section R3
+    assert "Apprentissage simulé" not in md_old and "Calibration" not in md_old

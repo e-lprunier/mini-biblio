@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0014), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0015), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -460,8 +460,27 @@ test("suppression de compte : amitiés, fil et événements effacés", async () 
   }
 });
 
+test("la migration 0015 est rejouable", async () => {
+  await db.exec(load("0015_apprentissage_recos.sql"));
+  await db.exec(load("0015_apprentissage_recos.sql"));
+});
+
+test("livres montrés : écrits par le moteur seul, chacun ne lit que les siens", async () => {
+  await admin(
+    "insert into public.rec_shown (user_id, rec_key, day, source, features, features_version) values ($1, 'm-1', current_date, 'amis', '{1,0.5,0}', 'f1'), ($2, 'm-2', current_date, null, '{1,0.2,0}', 'f1')",
+    [ids.alice, ids.bob],
+  );
+  assert.deepEqual((await as("alice", "select rec_key from public.rec_shown")).map((r) => r.rec_key), ["m-1"]);
+  await assert.rejects(as("alice", "insert into public.rec_shown (user_id, rec_key, day, features, features_version) values ($1, 'x', current_date, '{1}', 'f1')", [ids.alice]), /permission denied/);
+  await assert.rejects(as("alice", "update public.rec_shown set source = 'auteur'"), /permission denied/);
+  await assert.rejects(as("alice", "delete from public.rec_shown"), /permission denied/);
+  await assert.rejects(as(null, "select * from public.rec_shown"), /permission denied/);
+  await assert.rejects(admin("insert into public.rec_shown (user_id, rec_key, day, source, features, features_version) values ($1, 'm-3', current_date, 'inconnue', '{1}', 'f1')", [ids.alice]));
+});
+
 test("suppression de compte : le journal des recos part avec le compte", async () => {
   await as("eve", "insert into public.rec_events (rec_key, event) values ('k', 'affichee')");
   await as("eve", "select public.delete_my_account()");
   assert.equal((await admin("select count(*)::int n from public.rec_events where user_id = $1", [ids.eve]))[0].n, 0);
+  assert.equal((await admin("select count(*)::int n from public.rec_shown where user_id = $1", [ids.eve]))[0].n, 0);
 });

@@ -23,11 +23,13 @@ import numpy as np
 import requests
 
 from .candidates import Candidate, GoogleBooks, keywords
-from .engine import Liked, book_weight, profile, rank
+from .engine import Liked, book_weight, profile, rank, theme_distribution
+from .learn import FEATURES_VERSION, adjusted_relevance, features, fit_models, samples_by_user
 from .sources import (
     author_candidates,
     discovery_pool,
     favorite_authors,
+    recent,
     library_candidates,
     new_release_candidates,
     rng_for,
@@ -44,6 +46,9 @@ MODEL_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 # Stocké dans books.embedding_model : tout vecteur calculé autrement (autre modèle, autre découpage) est recalculé.
 EMBEDDING_VERSION = f"{MODEL}@{MODEL_REVISION[:12]}/{CHUNKING}"
 TOP_K = 20
+CALIBRATION = 0.05      # poids de la calibration des thèmes dans le classement (lot R3)
+BANDIT_DAYS = 90        # réactions qui comptent pour répartir les places entre sources
+LEARN_DAYS = 180        # réactions et livres montrés qui servent à apprendre ; au-delà, les livres montrés sont effacés
 VAGUE = {"fiction", "general", "french fiction", "literary collections", "biography autobiography", "history", "romans", "roman", "livres", "social science", "political science"}
 
 log = logging.getLogger("recos")
@@ -176,6 +181,7 @@ def recommend_user(
     friends: dict[str, str] | None = None,
     events: list[dict] | None = None,
     day: date | None = None,
+    model: np.ndarray | None = None,
 ) -> int:
     liked = [
         Liked(b["title"], book_weight(b["status"], b["rating"]), np.asarray(b["embedding"], dtype=np.float32))
@@ -258,7 +264,24 @@ def recommend_user(
         if c.vector is not None:
             vecs[i] = c.vector
 
-    ranked = rank(prof, vecs, liked, k=len(cands))  # classement général : pertinence, puis diversité (MMR)
+    # Caractéristiques de chaque candidat (lot R3) : la pertinence apprise des réactions du lecteur en dépend.
+    liked_authors = {last_name(b["author"] or "") for w, b in weighted if w > 0} - {""}
+    def themes_of(cats: list[str] | None) -> list[str]:
+        return sorted({normalize(t) for t in (cats or [])} - VAGUE - {""})
+    liked_themes = {t for w, b in weighted if w > 0 for t in themes_of(b["categories"])}
+    cand_themes = [themes_of(c.categories) for c in cands]
+    proximity = vecs @ prof
+
+    def feats(i: int, src: str, pos: int = 0) -> np.ndarray:
+        th = cand_themes[i]
+        shared = len(set(th) & liked_themes) / len(th) if th else 0.0
+        return features(float(proximity[i]), src, last_name(cands[i].author) in liked_authors, shared, recent(cands[i].published, day), pos)
+
+    X = np.stack([feats(i, next(iter(found_by[k]))) for i, k in enumerate(keys_u)])
+    learned = adjusted_relevance(model, X) if model is not None else None
+    target = theme_distribution([(w, themes_of(b["categories"])) for w, b in weighted])
+    # Classement général : pertinence (apprise s'il y a assez de réactions), diversité (MMR), thèmes calibrés.
+    ranked = rank(prof, vecs, liked, k=len(cands), relevance=learned, themes=cand_themes, target=target, calibration=CALIBRATION)
     order = [i for i, _, _ in ranked]
     relevance = {i: score for i, score, _ in ranked}
     anchor = {i: a for i, _, a in ranked}
@@ -312,6 +335,16 @@ def recommend_user(
             # Base pas encore migrée (0014) : sans la source ni le rang, la liste reste utilisable.
             sb.insert("recommendations", [{k: v for k, v in r.items() if k not in ("source", "rank")} for r in rows])
         sb.delete("recommendations", user_id=f"eq.{uid}", computed_at=f"lt.{now}")
+        # Ce qui a été montré, avec ses caractéristiques : les réactions de demain lui donneront une étiquette.
+        shown = [
+            {"user_id": uid, "rec_key": r["rec_key"], "day": day.isoformat(), "source": r["source"],
+             "features": [round(float(v), 5) for v in feats(i, r["source"], r["rank"])], "features_version": FEATURES_VERSION}
+            for r, (i, _) in zip(rows, chosen)
+        ]
+        try:
+            sb.insert("rec_shown", shown)
+        except requests.HTTPError as e:
+            log.warning("  livres montrés non enregistrés (%s) : pas d'apprentissage sur cette nuit", describe_error(e))
     return len(rows)
 
 
@@ -347,6 +380,7 @@ def main() -> None:
 
     users = {uid: ub for uid, ub in by_user.items() if not args.user or uid == args.user}
     social = load_social(sb, by_user)
+    prune_shown(sb, args.dry_run)
     total, failed = recommend_all(users, dismissed, gb, emb, sb, args.dry_run, refused, social)
 
     log.info("Terminé : %d recommandations, %d appels Google Books, %.0f s", total, gb.calls, time.time() - t0)
@@ -388,17 +422,46 @@ def load_social(sb: Supabase, by_user: dict[str, list[dict]]) -> dict[str, dict]
     except requests.HTTPError as e:
         log.warning("  amis et profils indisponibles (%s) : sources « amis » et « voisins » ignorées", describe_error(e))
         profiles, friendships, blocks = {}, [], []
-    since = (datetime.now(timezone.utc) - timedelta(days=90)).date().isoformat()
+    today = datetime.now(timezone.utc).date()
+    since = (today - timedelta(days=LEARN_DAYS)).isoformat()
+    bandit_since = (today - timedelta(days=BANDIT_DAYS)).isoformat()
     try:
-        events = sb.select("rec_events", "id,user_id,source,event", order="id", day=f"gte.{since}", event="in.(wishlist,ecartee)")
+        events = sb.select(
+            "rec_events", "id,user_id,rec_key,source,event,day", order="id", day=f"gte.{since}", event="in.(wishlist,ecartee,ouverte,affichee)"
+        )
     except requests.HTTPError as e:
-        log.warning("  journal des réactions indisponible (%s) : répartition égale entre sources", describe_error(e))
+        log.warning("  journal des réactions indisponible (%s) : répartition égale entre sources, pas d'apprentissage", describe_error(e))
         events = []
+    try:
+        shown = sb.select("rec_shown", "user_id,rec_key,day,features,features_version", order="user_id,rec_key,day", day=f"gte.{since}")
+    except requests.HTTPError as e:
+        log.warning("  livres montrés indisponibles (%s) : pas d'apprentissage", describe_error(e))
+        shown = []
+    samples = samples_by_user(shown, events)
+    pooled, per_user = fit_models(samples)
+    # Journaux publics : des nombres seulement.
+    log.info("Apprentissage : %d réaction(s) franche(s), %d lecteur(s) avec un modèle à eux", sum(s.explicit for s in samples.values()), len(per_user))
     social: dict[str, dict] = {}
     for uid in by_user:
         visible, friends = visibility(uid, by_user, profiles, friendships, blocks)
-        social[uid] = {"visible": visible, "friends": friends, "events": [e for e in events if e["user_id"] == uid]}
+        social[uid] = {
+            "visible": visible,
+            "friends": friends,
+            "events": [e for e in events if e["user_id"] == uid and (e.get("day") or "") >= bandit_since],
+            "model": per_user.get(uid, pooled),
+        }
     return social
+
+
+def prune_shown(sb: Supabase, dry_run: bool) -> None:
+    """Les livres montrés il y a plus de LEARN_DAYS jours ne servent plus : on les efface."""
+    if dry_run:
+        return
+    before = (datetime.now(timezone.utc).date() - timedelta(days=LEARN_DAYS)).isoformat()
+    try:
+        sb.delete("rec_shown", day=f"lt.{before}")
+    except requests.HTTPError as e:
+        log.warning("  nettoyage des livres montrés impossible (%s)", describe_error(e))
 
 
 def describe_error(e: BaseException) -> str:
