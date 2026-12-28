@@ -33,6 +33,10 @@ class Candidate:
     categories: list[str] = field(default_factory=list)
     cover_url: str | None = None
     queries: set[str] = field(default_factory=set)  # requêtes qui l'ont trouvé (traçabilité)
+    published: str | None = None  # « 2025-03-12 », « 2025 »… tel que donné par Google Books
+    source: str = "similarite"    # d'où vient le candidat (auteur, thème, amis, nouveauté…)
+    reason: str | None = None     # explication déjà connue (« Aimé par Camille (5★) »), sinon calculée au classement
+    vector: object = None         # vecteur déjà connu (livre d'un autre lecteur), sinon calculé
 
 
 def keywords(docs: list[str], top_k: int = 3) -> list[list[str]]:
@@ -76,6 +80,7 @@ def _from_item(item: dict) -> Candidate | None:
         summary=re.sub(r"<[^>]+>", " ", desc).strip(),
         categories=v.get("categories") or [],
         cover_url=cover.replace("http:", "https:").replace("&edge=curl", "") if cover else None,
+        published=v.get("publishedDate"),
     )
 
 
@@ -86,13 +91,15 @@ class GoogleBooks:
         self.calls = 0
         self.s = session_with_retry()
 
-    def search(self, q: str, max_results: int = 20, start: int = 0) -> list[Candidate]:
+    def search(self, q: str, max_results: int = 20, start: int = 0, newest: bool = False) -> list[Candidate]:
         """Candidats pour une requête. Lève une exception si Google Books reste indisponible après
         les nouvelles tentatives : un échec n'est ni mis en cache ni confondu avec « aucun résultat »."""
-        key = q if start == 0 else f"{q}#{start}"
+        key = (q if start == 0 else f"{q}#{start}") + ("#recent" if newest else "")
         if key in self.cache:
             return self.cache[key]
         params = {"q": q, "maxResults": max_results, "startIndex": start, "printType": "books", "langRestrict": "fr"}
+        if newest:
+            params["orderBy"] = "newest"
         if self.key:
             params["key"] = self.key
         self.calls += 1

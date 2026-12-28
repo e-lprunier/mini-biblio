@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { recommend, seedsSummary, type SeedBook } from "@/lib/recommend";
 import { guard } from "@/lib/apiGuard";
-import { STATUSES, type Status } from "@/lib/types";
+import { REC_SOURCES, STATUSES, type RecSource, type Status } from "@/lib/types";
 import { parisDay, type Refusal } from "@/lib/recoSignals";
 
 const STATUS_IDS = new Set<string>(STATUSES.map((s) => s.id));
@@ -32,7 +32,7 @@ function toRefusal(raw: unknown): Refusal | null {
   const out: Refusal = {
     author: str(r.author, 300) || null,
     categories: Array.isArray(r.categories) ? r.categories.slice(0, 20).map((c) => str(c, 100)).filter(Boolean) : null,
-    source: r.source === "auteur" || r.source === "theme" || r.source === "similarite" ? r.source : null,
+    source: (REC_SOURCES as readonly unknown[]).includes(r.source) ? (r.source as RecSource) : null,
     seed: str(r.seed, 300) || null,
   };
   return out.author || out.categories?.length || out.seed ? out : null;

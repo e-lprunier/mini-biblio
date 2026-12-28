@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import type { RecSource } from "./types";
 
 /* Journal des réactions aux recommandations (table rec_events, migration 0013) : ce qui a été affiché, ouvert,
    ajouté, écarté, et combien de temps une carte est restée à l'écran. Il ne sert qu'au lecteur lui-même
@@ -8,7 +9,7 @@ import { supabase } from "./supabase";
 export type RecEventKind = "affichee" | "ouverte" | "wishlist" | "ecartee" | "duree";
 export interface RecLogEntry {
   rec_key: string;
-  source: "auteur" | "theme" | "similarite";
+  source: RecSource;
   event: RecEventKind;
   position?: number;
   duration_ms?: number;
