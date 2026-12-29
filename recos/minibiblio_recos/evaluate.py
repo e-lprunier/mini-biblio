@@ -655,11 +655,12 @@ def main() -> None:
         return
 
     from .candidates import GoogleBooks
-    from .run import EMBEDDING_VERSION, Embedder, candidates_for  # import tardif : charge sentence-transformers
+    from .run import EMBEDDING_VERSION, Embedder, candidates_for, count_reads  # import tardif : charge sentence-transformers
     from .supabase import Supabase, parse_vector
 
     sb, gb, emb = Supabase(), GoogleBooks(), Embedder()
     books = sb.select("books", "id,user_id,title,author,isbn,categories,summary,status,rating,embedding,embedding_model")
+    count_reads(sb, books)
     readers: dict[str, tuple[list[Item], list[float | None]]] = {}
     raw: dict[str, list[dict]] = {}
     for b in books:
@@ -668,7 +669,7 @@ def main() -> None:
         if not b["embedding"] or b["embedding_model"] != EMBEDDING_VERSION:
             continue
         vec = np.asarray(parse_vector(b["embedding"]), dtype=np.float32)
-        it = _item(b["title"], b["author"], b["categories"], b["summary"], b["isbn"], vec, book_weight(b["status"], b["rating"]))
+        it = _item(b["title"], b["author"], b["categories"], b["summary"], b["isbn"], vec, book_weight(b["status"], b["rating"], b.get("reads", 1)))
         items, ratings = readers.setdefault(b["user_id"], ([], []))
         items.append(it)
         ratings.append(b["rating"])

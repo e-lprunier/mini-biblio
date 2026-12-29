@@ -1,4 +1,5 @@
 import { normalize } from "./normalize";
+import type { Status } from "./types";
 
 /* Ce que les recommandations apprennent des réactions du lecteur, sans réseau (testable, partagé page / serveur).
    - « Pas pour moi » : l'auteur, le thème ou la graine d'un livre écarté comptent moins ensuite (×0,5 par refus),
@@ -147,4 +148,18 @@ export function diversify<T extends { score: number }>(xs: T[], author: (x: T) =
     nR.set(reason(x), (nR.get(reason(x)) ?? 0) + 1);
   }
   return out;
+}
+
+/** Une relecture est un signal fort (on relit ce qu'on aime) : poids ×1,5, ou celui d'un 4★ sans note.
+ *  La note de la relecture la plus récente décide : relu puis noté 2★, le livre ne pousse plus rien.
+ *  Même règle que book_weight dans recos/minibiblio_recos/engine.py. */
+export const REREAD_BOOST = 1.5;
+
+/** Poids d'un livre dans les goûts : 5★ → 2.5, 4★ → 1.5, lu sans note → 0.5 ; relu → plus fort. */
+export function tasteWeight(b: { status: Status; rating: number | null; reads?: number }): number {
+  if ((b.reads ?? 1) >= 2 && (!b.rating || b.rating > 2.5)) return b.rating ? (b.rating - 2.5) * REREAD_BOOST : 1.5;
+  if (b.rating) return Math.max(0, b.rating - 2.5);
+  if (b.status === "lu" || b.status === "en_cours") return 0.5;
+  if (b.status === "wishlist" || b.status === "pile") return 0.3; // une envie dit aussi quelque chose
+  return 0; // « Dans ma collection » : possédé sans intention de lecture, ne dit rien des goûts
 }

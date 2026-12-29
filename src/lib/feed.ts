@@ -54,6 +54,7 @@ const PLURAL: Record<FeedItem["kind"], (n: number) => string> = {
   wishlist: (n) => (n > 1 ? `a ajouté ${n} livres à sa wishlist` : "a ajouté à sa wishlist"),
   commence: (n) => (n > 1 ? `a commencé ${n} livres` : "a commencé"),
   termine: (n) => (n > 1 ? `a terminé ${n} livres` : "a terminé"),
+  relu: (n) => (n > 1 ? `a relu ${n} livres` : "a relu"),
 };
 
 /** Verbe d'une carte du fil, accordé au nombre de livres. */

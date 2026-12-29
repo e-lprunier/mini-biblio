@@ -22,6 +22,7 @@ function toSeed(raw: unknown): SeedBook | null {
     categories: Array.isArray(b.categories) ? b.categories.slice(0, 8).map((c) => str(c, 100)).filter(Boolean) : [],
     status: b.status as Status,
     rating,
+    reads: typeof b.reads === "number" && Number.isInteger(b.reads) && b.reads >= 1 ? Math.min(b.reads, 50) : 1,
   };
 }
 

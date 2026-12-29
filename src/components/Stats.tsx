@@ -2,20 +2,22 @@
 
 import { useMemo } from "react";
 import type { Book } from "@/lib/types";
+import { readEntries, readsInYear, type Reading } from "@/lib/readings";
 
-export function Stats({ books }: { books: Book[] }) {
+/** « Lus en 2026 » compte les lectures de l'année, relectures comprises. */
+export function Stats({ books, readings = [] }: { books: Book[]; readings?: Reading[] }) {
   const s = useMemo(() => {
     const year = new Date().getFullYear();
     const read = books.filter((b) => b.status === "lu");
     const rated = read.filter((b) => b.rating);
     return {
       year,
-      readThisYear: read.filter((b) => b.finishedAt?.startsWith(String(year))).length,
+      readThisYear: readsInYear(readEntries(books, readings), year).length,
       read: read.length,
       avg: rated.length ? rated.reduce((acc, b) => acc + (b.rating ?? 0), 0) / rated.length : null,
       owned: books.filter((b) => b.owned).length,
     };
-  }, [books]);
+  }, [books, readings]);
   return (
     <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <Stat label="Livres lus" value={s.read} />

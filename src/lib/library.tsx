@@ -11,6 +11,7 @@ import { findMatch, sameBook } from "./normalize";
 import { mergePatch, pickKeeper } from "./duplicates";
 import { API_REFUSED } from "./apiFetch";
 import { checkAvatarSource, toAvatar } from "./avatar";
+import { readEntries, readsInYear, type Reading, type ReadingInput } from "./readings";
 
 interface LibraryCtx {
   ready: boolean;
@@ -36,6 +37,13 @@ interface LibraryCtx {
   addMany(bs: NewBook[]): Promise<Book[]>;
   update(id: string, patch: Partial<Book>): Promise<void>;
   setStatus(book: Book, status: Status): Promise<void>;
+  /** Journal des lectures (les miennes). `readingsReady` est faux tant que la base n'a pas le journal (migration 0016). */
+  readings: Reading[];
+  readingsReady: boolean;
+  /** Ajoute une relecture, corrige ou supprime une lecture ; renvoie un message d'erreur, ou null. */
+  addReading(bookId: string, r: ReadingInput): Promise<string | null>;
+  updateReading(reading: Reading, patch: Partial<ReadingInput>): Promise<string | null>;
+  removeReading(reading: Reading): Promise<string | null>;
   /** Supprime le livre ; renvoie `false` si la suppression a échoué (le livre est alors remis en place). */
   remove(id: string): Promise<boolean>;
   /** Retire le livre de l'écran tout de suite ; la suppression n'est enregistrée qu'après le délai d'annulation. */
@@ -118,6 +126,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [authChecked, setAuthChecked] = useState(!isCloud);
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [readings, setReadings] = useState<Reading[]>([]);
+  const [readingsReady, setReadingsReady] = useState(false);
   /** Suppressions en attente : livre et minuteur, par identifiant. */
   const pending = useRef(new Map<string, { book: Book; timer: ReturnType<typeof setTimeout> }>());
   const router = useRouter();
@@ -164,14 +174,28 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false; // une réponse tardive (compte précédent) ne doit rien écraser
     repo
       .list()
-      .then((list) => {
+      .then(async (list) => {
         if (cancelled) return;
         setBooks(list.filter((b) => !pending.current.has(b.id)));
         setError(null);
+        // Le journal des lectures n'empêche jamais la bibliothèque de s'afficher (base pas encore migrée : sans lui).
+        try {
+          const rs = await repo.listReadings();
+          if (!cancelled) {
+            setReadings(rs);
+            setReadingsReady(true);
+          }
+        } catch {
+          if (!cancelled) {
+            setReadings([]);
+            setReadingsReady(false);
+          }
+        }
       })
       .catch((e) => {
         if (cancelled) return;
         setBooks([]); // ne jamais laisser les livres d'un autre compte
+        setReadings([]);
         setError(e instanceof Error ? e.message : "Erreur de chargement");
       })
       .finally(() => !cancelled && setLoadedFor(uid));
@@ -187,7 +211,27 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur de chargement");
     }
+    try {
+      setReadings(await repo.listReadings());
+      setReadingsReady(true);
+    } catch {
+      setReadingsReady(false);
+    }
   }, [repo]);
+
+  /** Relit le journal d'un livre (la base le tient à jour quand la fiche change de statut, de note ou de date). */
+  const refreshReadings = useCallback(
+    async (bookId: string) => {
+      try {
+        const rs = await repo.listReadings(bookId);
+        setReadings((xs) => [...xs.filter((r) => r.bookId !== bookId), ...rs]);
+        setReadingsReady(true);
+      } catch {
+        /* base sans journal : rien à faire */
+      }
+    },
+    [repo],
+  );
 
   // Profil de l'utilisateur connecté
   useEffect(() => {
@@ -390,13 +434,52 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = await repo.update(id, patch);
         setBooks((xs) => xs.map((b) => (b.id === id ? saved : b)));
+        if ("status" in patch || "rating" in patch || "finishedAt" in patch) await refreshReadings(id);
       } catch (e) {
         // On recharge d'abord (annule la mise à jour optimiste) : `reload` efface l'erreur quand il réussit.
         await reload();
         setError(e instanceof Error ? e.message : "Erreur d'enregistrement");
       }
     },
-    [repo, reload],
+    [repo, reload, refreshReadings],
+  );
+
+  /** Après une modification du journal : la fiche (note, date de fin) et le journal du livre, tels qu'enregistrés. */
+  const afterJournal = useCallback(
+    async (bookId: string) => {
+      const saved = await repo.get(bookId);
+      setBooks((xs) => xs.map((b) => (b.id === bookId ? saved : b)));
+      await refreshReadings(bookId);
+    },
+    [repo, refreshReadings],
+  );
+  const journalAction = useCallback(
+    async (bookId: string, run: () => Promise<void>): Promise<string | null> => {
+      try {
+        await run();
+      } catch (e) {
+        return e instanceof Error ? e.message : "Erreur d'enregistrement";
+      }
+      try {
+        await afterJournal(bookId);
+      } catch {
+        await reload();
+      }
+      return null;
+    },
+    [afterJournal, reload],
+  );
+  const addReading = useCallback(
+    (bookId: string, r: ReadingInput) => journalAction(bookId, () => repo.addReading(bookId, r)),
+    [journalAction, repo],
+  );
+  const updateReading = useCallback(
+    (reading: Reading, patch: Partial<ReadingInput>) => journalAction(reading.bookId, () => repo.updateReading(reading.id, patch)),
+    [journalAction, repo],
+  );
+  const removeReading = useCallback(
+    (reading: Reading) => journalAction(reading.bookId, () => repo.removeReading(reading.id)),
+    [journalAction, repo],
   );
 
   /* ---------- Objectif annuel ---------- */
@@ -451,18 +534,16 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       // Félicitation le jour où l'objectif de l'année est atteint (une fois, pas de rappel ensuite)
       const year = String(new Date().getFullYear());
       const finished = patch.finishedAt ?? book.finishedAt;
-      const goalReached =
-        status === "lu" &&
-        readingGoal &&
-        finished?.startsWith(year) &&
-        books.filter((b) => b.id !== book.id && b.status === "lu" && b.finishedAt?.startsWith(year)).length + 1 === readingGoal;
+      // Chaque lecture de l'année compte (relectures comprises) ; ce livre-ci vient d'en ajouter une.
+      const others = readsInYear(readEntries(books.filter((b) => b.id !== book.id), readings), year).length;
+      const goalReached = status === "lu" && readingGoal && finished?.startsWith(year) && others + 1 === readingGoal;
       const text = goalReached ? `Objectif ${year} atteint : ${readingGoal} livres lus. Bravo !` : `Rangé dans « ${statusLabel(status)} »`;
       notify(text, () => {
         dismissToast();
         update(book.id, before);
       });
     },
-    [update, notify, dismissToast, books, readingGoal],
+    [update, notify, dismissToast, books, readings, readingGoal],
   );
 
 
@@ -558,6 +639,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     addMany,
     update,
     setStatus,
+    readings: loaded ? readings : [],
+    readingsReady,
+    addReading,
+    updateReading,
+    removeReading,
     remove,
     removeWithUndo,
     toast,

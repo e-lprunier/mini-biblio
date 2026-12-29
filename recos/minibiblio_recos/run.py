@@ -106,7 +106,7 @@ def embed_books(sb: Supabase, emb: Embedder, books: list[dict], dry_run: bool) -
 def candidates_for(user_books: list[dict], gb: GoogleBooks, n_favorites: int = 8, n_themes: int = 4, pages: int = 1) -> list[Candidate]:
     """Candidats Google Books pour un lecteur. Les valeurs par défaut sont celles de la production ;
     l'évaluation en demande davantage (plus de livres préférés, de thèmes et de pages de résultats)."""
-    weighted = sorted(((book_weight(b["status"], b["rating"]), b) for b in user_books), key=lambda t: -t[0])
+    weighted = sorted(((book_weight(b["status"], b["rating"], b.get("reads", 1)), b) for b in user_books), key=lambda t: -t[0])
     favorites = [b for w, b in weighted if w > 0][:n_favorites]
     queries: list[str] = []
 
@@ -184,9 +184,9 @@ def recommend_user(
     model: np.ndarray | None = None,
 ) -> int:
     liked = [
-        Liked(b["title"], book_weight(b["status"], b["rating"]), np.asarray(b["embedding"], dtype=np.float32))
+        Liked(b["title"], book_weight(b["status"], b["rating"], b.get("reads", 1)), np.asarray(b["embedding"], dtype=np.float32))
         for b in user_books
-        if b.get("embedding") is not None and book_weight(b["status"], b["rating"]) != 0
+        if b.get("embedding") is not None and book_weight(b["status"], b["rating"], b.get("reads", 1)) != 0
     ]
     negatives, banned_authors = refusal_signals(refused or [], liked, emb)
     liked += negatives
@@ -214,7 +214,7 @@ def recommend_user(
         return rec_key(c.isbn, c.title, c.author) not in dismissed
 
     day = day or datetime.now(timezone.utc).date()
-    weighted = sorted(((book_weight(b["status"], b["rating"]), b) for b in user_books), key=lambda t: -t[0])
+    weighted = sorted(((book_weight(b["status"], b["rating"], b.get("reads", 1)), b) for b in user_books), key=lambda t: -t[0])
     favorites = [b for w, b in weighted if w > 0]
     authors = favorite_authors(favorites)
     theme_weight: Counter[str] = Counter()
@@ -348,6 +348,20 @@ def recommend_user(
     return len(rows)
 
 
+def count_reads(sb: Supabase, books: list[dict]) -> None:
+    """Nombre de lectures de chaque livre (journal, migration 0016) : 2 et plus = relu, un goût affirmé.
+    Base pas encore migrée : une lecture par livre, comme avant."""
+    try:
+        rows = sb.select("readings", "id,book_id")
+    except requests.HTTPError:
+        logging.warning("Journal des lectures indisponible : relectures ignorées")
+        return
+    reads = Counter(r["book_id"] for r in rows)
+    for b in books:
+        b["reads"] = max(1, reads.get(b["id"], 0))
+    logging.info("Relectures : %d livre(s) lu(s) plus d'une fois", sum(1 for n in reads.values() if n >= 2))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="calcule sans rien écrire dans la base")
@@ -362,6 +376,7 @@ def main() -> None:
         b["embedding"] = parse_vector(b["embedding"])
         b["categories"] = b["categories"] or []
     embed_books(sb, emb, books, args.dry_run)
+    count_reads(sb, books)
 
     dismissed: dict[str, set[str]] = defaultdict(set)
     refused: dict[str, list[dict]] = defaultdict(list)

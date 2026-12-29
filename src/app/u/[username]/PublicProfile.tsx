@@ -7,7 +7,8 @@ import { Check, Loader2, Lock, UserPlus } from "lucide-react";
 import { useLibrary, fromProfileRow } from "@/lib/library";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { isCloud, supabase } from "@/lib/supabase";
-import { BOOK_COLUMNS, fromRow, type Row } from "@/lib/repo";
+import { BOOK_COLUMNS, fromRow, loadReadingsOf, type Row } from "@/lib/repo";
+import type { Reading } from "@/lib/readings";
 import type { Book, Profile } from "@/lib/types";
 import { Avatar } from "@/components/Avatar";
 import { Stats } from "@/components/Stats";
@@ -17,7 +18,7 @@ import { blockUser, removeFriend, respond, sendRequest } from "@/lib/friends";
 
 /** Lien avec le lecteur affiché (fonction profile_lookup, migration 0005) ; null si non connecté. */
 type Rel = "moi" | "ami" | "envoyee" | "recue" | "aucune" | null;
-type State = { status: "loading" } | { status: "missing" } | { status: "error" } | { status: "private"; profile: Profile; rel: Rel } | { status: "ok"; profile: Profile; books: Book[]; rel: Rel };
+type State = { status: "loading" } | { status: "missing" } | { status: "error" } | { status: "private"; profile: Profile; rel: Rel } | { status: "ok"; profile: Profile; books: Book[]; readings: Reading[]; rel: Rel };
 
 export function PublicProfile() {
   const { username } = useParams<{ username: string }>();
@@ -46,7 +47,9 @@ export function PublicProfile() {
       if (!profile.isPublic && !mine && rel !== "ami") return set({ status: "private", profile, rel });
       const { data: rows, error: booksError } = await sb.from("books").select(BOOK_COLUMNS).eq("user_id", profile.id).order("created_at", { ascending: false });
       if (booksError) return set({ status: "error" }); // sinon on afficherait une bibliothèque vide à tort
-      set({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)), rel });
+      const readings = await loadReadingsOf(profile.id);
+      if (cancelled) return;
+      set({ status: "ok", profile, books: (rows ?? []).map((r) => fromRow(r as Row)), readings, rel });
     })();
     return () => {
       cancelled = true;
@@ -95,7 +98,7 @@ export function PublicProfile() {
               <Link href="/profil" className="text-brass underline-offset-4 hover:underline">Le rendre public</Link>
             </p>
           )}
-          <Stats books={state.books} />
+          <Stats books={state.books} readings={state.readings} />
           <div className="flex justify-end">
             <ViewToggle view={view} onChange={setView} />
           </div>
