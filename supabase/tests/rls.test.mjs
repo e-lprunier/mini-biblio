@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0015), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0016), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -483,4 +483,140 @@ test("suppression de compte : le journal des recos part avec le compte", async (
   await as("eve", "select public.delete_my_account()");
   assert.equal((await admin("select count(*)::int n from public.rec_events where user_id = $1", [ids.eve]))[0].n, 0);
   assert.equal((await admin("select count(*)::int n from public.rec_shown where user_id = $1", [ids.eve]))[0].n, 0);
+});
+
+/* ───────── 0016 : journal des lectures ───────── */
+
+/** Lectures d'un livre, dans l'ordre : [date, note, estimée]. */
+const readingsOf = async (bookId) =>
+  (await admin("select read_on::text d, rating, estimated from public.readings where book_id = $1 order by read_on, created_at", [bookId]))
+    .map((r) => [r.d, r.rating === null ? null : Number(r.rating), r.estimated]);
+const bookOf = async (bookId) => {
+  const [b] = await admin("select rating, finished_at::text f from public.books where id = $1", [bookId]);
+  return [b.rating === null ? null : Number(b.rating), b.f];
+};
+
+test("la migration 0016 est rejouable", async () => {
+  await db.exec(load("0016_relectures.sql"));
+  await db.exec(load("0016_relectures.sql"));
+});
+
+test("relectures : la première lecture est reprise de l'existant, sans doublon", async () => {
+  await addUser("gus");
+  await addUser("hana");
+  await as("gus", "select public.send_friend_request('hana')");
+  await as("hana", "select public.respond_friend_request($1, true)", [ids.gus]);
+  // Livres « Lu » d'avant 0016 : triggers coupés pour imiter l'état de la base avant la migration.
+  await db.exec("set session_replication_role = replica");
+  const [{ id: dated }] = await admin("insert into public.books (user_id, title, status, rating, finished_at) values ($1, 'Daté', 'lu', 3, '2023-03-12') returning id", [ids.gus]);
+  const [{ id: fil }] = await admin("insert into public.books (user_id, title, status, rating) values ($1, 'Vu dans le fil', 'lu', 4) returning id", [ids.gus]);
+  await admin("insert into public.activity (user_id, book_id, kind, title, day) values ($1, $2, 'termine', 'Vu dans le fil', '2024-05-02')", [ids.gus, fil]);
+  const [{ id: undated }] = await admin("insert into public.books (user_id, title, status, created_at) values ($1, 'Sans date', 'lu', '2022-01-15T10:00:00Z') returning id", [ids.gus]);
+  const [{ id: pile }] = await admin("insert into public.books (user_id, title, status, rating) values ($1, 'Pas lu', 'pile', 2) returning id", [ids.gus]);
+  await db.exec("set session_replication_role = default");
+  await db.exec(load("0016_relectures.sql"));
+  await db.exec(load("0016_relectures.sql")); // rejouée : rien en double
+  assert.deepEqual(await readingsOf(dated), [["2023-03-12", 3, false]]);
+  assert.deepEqual(await readingsOf(fil), [["2024-05-02", 4, false]]);
+  assert.deepEqual(await bookOf(fil), [4, "2024-05-02"]); // la date du fil devient la date de fin
+  assert.deepEqual(await readingsOf(undated), [["2022-01-15", null, true]]);
+  assert.deepEqual(await bookOf(undated), [null, null]); // date estimée : la fiche reste « sans date »
+  assert.deepEqual(await readingsOf(pile), []);
+  // corriger la date estimée : elle devient une vraie date, reprise par la fiche
+  await as("gus", "update public.readings set read_on = '2022-02-01' where book_id = $1", [undated]);
+  assert.deepEqual(await readingsOf(undated), [["2022-02-01", null, false]]);
+  assert.deepEqual(await bookOf(undated), [null, "2022-02-01"]);
+});
+
+test("relectures : passer « Lu » crée la lecture, relire ajoute sans écraser, la note suit la plus récente", async () => {
+  const [{ id }] = await as("gus", "insert into public.books (title, status) values ('Le Comte', 'en_cours') returning id");
+  await as("gus", "update public.books set status = 'lu', finished_at = '2025-06-01', rating = 3 where id = $1", [id]);
+  assert.deepEqual(await readingsOf(id), [["2025-06-01", 3, false]]);
+  await as("gus", "insert into public.readings (book_id, read_on, rating, review) values ($1, current_date, 4.5, 'Encore mieux')", [id]);
+  const today = (await admin("select current_date::text d"))[0].d;
+  assert.deepEqual(await readingsOf(id), [["2025-06-01", 3, false], [today, 4.5, false]]);
+  assert.deepEqual(await bookOf(id), [4.5, "2025-06-01"]); // note : la plus récente ; fin : la première lecture
+  // fil des amis : « a relu », avec la note de la relecture
+  const relu = await as("hana", "select kind, rating, book_id from public.friend_activity() where kind = 'relu'");
+  assert.deepEqual(relu.map((e) => [e.kind, Number(e.rating), e.book_id]), [["relu", 4.5, id]]);
+  // étoiles de la fiche → la lecture la plus récente, la première garde sa note
+  await as("gus", "update public.books set rating = 5 where id = $1", [id]);
+  assert.deepEqual(await readingsOf(id), [["2025-06-01", 3, false], [today, 5, false]]);
+  assert.equal(Number((await as("hana", "select rating from public.friend_activity() where kind = 'relu'"))[0].rating), 5);
+  // corriger la première lecture ne change pas la note du livre ; sa date devient la date de fin
+  await as("gus", "update public.readings set rating = 2, read_on = '2025-06-02' where book_id = $1 and read_on = '2025-06-01'", [id]);
+  assert.deepEqual(await bookOf(id), [5, "2025-06-02"]);
+  // « Terminé le » modifié (ancienne version de l'app) → la première lecture
+  await as("gus", "update public.books set finished_at = '2025-06-03' where id = $1", [id]);
+  assert.deepEqual((await readingsOf(id))[0], ["2025-06-03", 2, false]);
+  // une seule lecture par jour
+  await assert.rejects(as("gus", "insert into public.readings (book_id, read_on) values ($1, current_date)", [id]), /readings_un_par_jour/);
+  // une relecture ancienne n'apparaît pas dans le fil
+  await as("gus", "insert into public.readings (book_id, read_on, rating) values ($1, '2025-12-24', 4)", [id]);
+  assert.equal((await as("hana", "select * from public.friend_activity() where kind = 'relu'")).length, 1);
+});
+
+test("relectures : suppression, jamais la dernière lecture d'un livre « Lu »", async () => {
+  const [{ id }] = await as("gus", "insert into public.books (title, status, finished_at, rating) values ('Dune', 'lu', '2020-01-10', 3) returning id");
+  await as("gus", "insert into public.readings (book_id, read_on, rating) values ($1, '2024-08-01', 5)", [id]);
+  assert.deepEqual(await bookOf(id), [5, "2020-01-10"]);
+  // supprimer la relecture : la note revient à celle de la lecture restante
+  await as("gus", "delete from public.readings where book_id = $1 and read_on = '2024-08-01'", [id]);
+  assert.deepEqual(await bookOf(id), [3, "2020-01-10"]);
+  await assert.rejects(as("gus", "delete from public.readings where book_id = $1", [id]), /derniere lecture/);
+  // après un changement de statut, la lecture peut partir ; le livre garde sa note
+  await as("gus", "update public.books set status = 'pile' where id = $1", [id]);
+  await as("gus", "delete from public.readings where book_id = $1", [id]);
+  assert.deepEqual(await readingsOf(id), []);
+  assert.deepEqual(await bookOf(id), [3, "2020-01-10"]);
+  // supprimer le livre emporte ses lectures
+  const [{ id: other }] = await as("gus", "insert into public.books (title, status, finished_at) values ('Éphémère', 'lu', '2021-02-02') returning id");
+  await as("gus", "delete from public.books where id = $1", [other]);
+  assert.deepEqual(await readingsOf(other), []);
+});
+
+test("relectures : visibles comme les livres, écrites par leur seul lecteur", async () => {
+  await addUser("ines", { isPublic: true });
+  await addUser("joel");
+  const [{ id: gusBook }] = await as("gus", "select id from public.books where title = 'Le Comte'");
+  const [{ id: inesBook }] = await as("ines", "insert into public.books (title, status, finished_at, rating) values ('Public', 'lu', '2024-01-01', 4) returning id");
+  const seen = async (user, bookId) => (await as(user, "select count(*)::int n from public.readings where book_id = $1", [bookId]))[0].n;
+  assert.ok((await seen("hana", gusBook)) > 0); // amie
+  assert.equal(await seen("joel", gusBook), 0); // inconnu, profil privé
+  assert.equal(await seen(null, gusBook), 0);
+  assert.equal(await seen("joel", inesBook), 1); // profil public
+  assert.equal(await seen(null, inesBook), 1);
+  // personne n'écrit dans le journal d'un autre
+  await assert.rejects(as("hana", "insert into public.readings (book_id, read_on) values ($1, '2020-01-01')", [gusBook]), /row-level security/);
+  await assert.rejects(as("hana", "insert into public.readings (user_id, book_id, read_on) values ($1, $2, '2020-01-01')", [ids.gus, gusBook]), /permission denied/);
+  assert.equal((await as("hana", "update public.readings set rating = 1 where book_id = $1 returning id", [gusBook])).length, 0);
+  assert.equal((await as("hana", "delete from public.readings where book_id = $1 returning id", [gusBook])).length, 0);
+  await assert.rejects(as(null, "insert into public.readings (book_id, read_on) values ($1, '2020-01-01')", [inesBook]), /permission denied/);
+  // ni « estimée », ni l'auteur d'une lecture ne s'écrivent depuis l'app
+  await assert.rejects(as("gus", "update public.readings set estimated = true where book_id = $1", [gusBook]), /permission denied/);
+  await assert.rejects(as("gus", "update public.readings set user_id = $1 where book_id = $2", [ids.hana, gusBook]), /permission denied/);
+  // ni vers le livre d'un autre
+  const [{ id: hanaBook }] = await as("hana", "insert into public.books (title, status) values ('À Hana', 'pile') returning id");
+  await assert.rejects(as("gus", "update public.readings set book_id = $1 where book_id = $2", [hanaBook, gusBook]), /row-level security/);
+  // bornes
+  await assert.rejects(as("gus", "insert into public.readings (book_id, read_on, rating) values ($1, '2019-01-01', 4.3)", [gusBook]), /readings_ok/);
+});
+
+test("relectures : la fusion de doublons garde toutes les lectures, une par jour", async () => {
+  const [{ id: keep }] = await as("gus", "insert into public.books (title, status, finished_at, rating) values ('Fondation', 'lu', '2019-05-05', 4) returning id");
+  const [{ id: dup }] = await as("gus", "insert into public.books (title, status, finished_at, rating) values ('Fondation (poche)', 'lu', '2019-05-05', 4) returning id");
+  await as("gus", "insert into public.readings (book_id, read_on, rating) values ($1, '2023-09-09', 5)", [dup]);
+  await as("gus", "select public.absorb_books($1, array[$2]::uuid[])", [keep, dup]);
+  assert.deepEqual(await readingsOf(keep), [["2019-05-05", 4, false], ["2023-09-09", 5, false]]);
+  assert.deepEqual(await bookOf(keep), [5, "2019-05-05"]);
+  // le garde-fou « dernière lecture » reste actif après la fusion
+  await as("gus", "delete from public.readings where book_id = $1 and read_on = '2023-09-09'", [keep]);
+  await assert.rejects(as("gus", "delete from public.readings where book_id = $1", [keep]), /derniere lecture/);
+});
+
+test("suppression de compte : les lectures partent avec le compte", async () => {
+  await as("joel", "insert into public.books (title, status, finished_at) values ('À moi', 'lu', '2024-02-02')");
+  assert.equal((await admin("select count(*)::int n from public.readings where user_id = $1", [ids.joel]))[0].n, 1);
+  await as("joel", "select public.delete_my_account()");
+  assert.equal((await admin("select count(*)::int n from public.readings where user_id = $1", [ids.joel]))[0].n, 0);
 });

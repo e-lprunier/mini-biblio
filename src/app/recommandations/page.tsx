@@ -14,6 +14,7 @@ import { buyLinks } from "@/lib/links";
 import { Immersive } from "@/lib/useImmersive";
 import { interleave, parisDay, sameAuthorAfter, shiftDay, tiredKeys, tiredLast, type RecEvent, type Refusal } from "@/lib/recoSignals";
 import { logRec, type RecEventKind } from "@/lib/recLog";
+import { readCounts } from "@/lib/readings";
 
 const LOCAL_DISMISSED = "mini-biblio:recos-ecartees";
 const CACHE = "mini-biblio:recos-cache";
@@ -44,7 +45,9 @@ const refusalOf = (r: Recommendation) => ({
 });
 
 export default function RecommendationsPage() {
-  const { books, ready, addOrAttach, notify, session, reportError } = useLibrary();
+  const { books, readings, ready, addOrAttach, notify, session, reportError } = useLibrary();
+  // Nombre de lectures par livre : une relecture pèse plus dans les goûts.
+  const reads = useMemo(() => readCounts(readings), [readings]);
   const inflight = useRef<AbortController | null>(null);
   const [recs, setRecs] = useState<Recommendation[] | null>(null);
   const [similar, setSimilar] = useState<Recommendation[]>([]);
@@ -62,8 +65,8 @@ export default function RecommendationsPage() {
 
   // Empreinte de la bibliothèque et du jour : on recalcule si elle a changé (notes, statuts, ajouts) ou le lendemain
   const fingerprint = useMemo(
-    () => `${parisDay()}|${books.map((b) => `${b.id}:${b.status}:${b.rating ?? ""}`).sort().join(",")}`,
-    [books],
+    () => `${parisDay()}|${books.map((b) => `${b.id}:${b.status}:${b.rating ?? ""}:${reads.get(b.id) ?? 1}`).sort().join(",")}`,
+    [books, reads],
   );
 
   const loadDismissed = useCallback(async (): Promise<Dismissed[]> => {
@@ -118,7 +121,9 @@ export default function RecommendationsPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            books: books.map(({ title, author, isbn, categories, status, rating }) => ({ title, author, isbn, categories, status, rating })),
+            books: books.map(({ id, title, author, isbn, categories, status, rating }) => ({
+              title, author, isbn, categories, status, rating, reads: reads.get(id) ?? 1,
+            })),
             dismissed: dismissed.map((d) => d.key),
             refused: dismissed.filter((d) => d.author || d.categories?.length || d.seed).map(({ author, categories, source, seed }) => ({ author, categories, source, seed })),
             tired: tiredNow,
@@ -145,7 +150,7 @@ export default function RecommendationsPage() {
         /* stockage indisponible */
       }
     },
-    [books, fingerprint, loadDismissed, loadTired],
+    [books, reads, fingerprint, loadDismissed, loadTired],
   );
 
   useEffect(() => () => inflight.current?.abort(), []);

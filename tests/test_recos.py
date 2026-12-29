@@ -963,3 +963,37 @@ def test_report_includes_the_r3_measures_and_still_reads_old_results():
                   for u, e in res["mmr"].items()}
     md_old = ev.markdown(old)  # ancien eval-results.json (artefact de la CI) : pas d'erreur, pas de section R3
     assert "Apprentissage simulé" not in md_old and "Calibration" not in md_old
+
+
+# ───────── Relectures (migration 0016) ─────────
+
+
+def test_relecture_signal_fort_et_note_la_plus_recente():
+    from minibiblio_recos.engine import book_weight
+
+    assert book_weight("lu", 4, reads=2) == pytest.approx(1.5 * 1.5)  # relu et aimé : plus fort qu'un 4★ lu une fois
+    assert book_weight("lu", 4, reads=2) > book_weight("lu", 4)
+    assert book_weight("lu", None, reads=3) == 1.5  # relu sans note : comme un 4★
+    assert book_weight("lu", 2, reads=2) == book_weight("lu", 2) < 0  # relu puis noté 2★ : la note récente décide
+    assert book_weight("lu", 4) == 1.5  # une seule lecture : inchangé
+
+
+def test_count_reads_journal_et_base_pas_encore_migree(caplog):
+    class SB:
+        def __init__(self, rows=None, fail=False):
+            self.rows, self.fail = rows or [], fail
+
+        def select(self, table, columns, order="id", **filters):
+            assert table == "readings"
+            if self.fail:
+                raise requests.HTTPError("404")
+            return self.rows
+
+    books = [{"id": "a", "title": "Secret"}, {"id": "b", "title": "Autre"}, {"id": "c", "title": "Pas lu"}]
+    with caplog.at_level("INFO"):
+        run.count_reads(SB([{"id": 1, "book_id": "a"}, {"id": 2, "book_id": "a"}, {"id": 3, "book_id": "b"}]), books)
+    assert [b["reads"] for b in books] == [2, 1, 1]
+    assert "Secret" not in caplog.text  # des nombres seulement dans les journaux publics
+    fresh = [{"id": "a"}]
+    run.count_reads(SB(fail=True), fresh)
+    assert "reads" not in fresh[0]  # sans journal : une lecture par livre (valeur par défaut)

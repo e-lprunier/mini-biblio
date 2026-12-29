@@ -16,7 +16,7 @@ import type { Profile } from "@/lib/types";
 import { DeleteAccount } from "./DeleteAccount";
 
 export default function ProfilePage() {
-  const { books, mode, session, profile } = useLibrary();
+  const { books, readings, mode, session, profile } = useLibrary();
   const friends = useFriends(mode === "cloud" ? (session?.user.id ?? null) : null).list;
   const incoming = friends.filter((r) => r.relation === "recue").length;
   const count = friends.filter((r) => r.relation === "ami").length;
@@ -30,7 +30,7 @@ export default function ProfilePage() {
         <h1 className="gilt text-4xl">Mon cabinet de lecture</h1>
       )}
 
-      <Stats books={books} />
+      <Stats books={books} readings={readings} />
 
       <ReadingGoal />
 

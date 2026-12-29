@@ -4,58 +4,64 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Check, Share2 } from "lucide-react";
 import { useLibrary } from "@/lib/library";
-import type { Book } from "@/lib/types";
 import { BookCover } from "@/components/BookCover";
 import { Stars } from "@/components/Stars";
 import { Loading } from "@/components/ClassicLibrary";
 import { ProgressBar } from "@/components/ReadingProgress";
+import { readEntries, readsInYear, type ReadEntry } from "@/lib/readings";
+import type { Book } from "@/lib/types";
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 const MONTH_NAMES = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const fmt = (n: number) => n.toLocaleString("fr-FR");
 const plural = (n: number, one: string, many = one + "s") => `${fmt(n)} ${n > 1 ? many : one}`;
 
-function yearReview(books: Book[], year: number) {
-  const read = books
-    .filter((b) => b.status === "lu" && b.finishedAt?.startsWith(String(year)))
-    .sort((a, b) => (a.finishedAt! < b.finishedAt! ? -1 : 1));
-  const withPages = read.filter((b) => b.pageCount);
-  const pages = withPages.reduce((s, b) => s + (b.pageCount ?? 0), 0);
-  const rated = read.filter((b) => b.rating);
-  const months = MONTHS.map((_, m) => read.filter((b) => Number(b.finishedAt!.slice(5, 7)) === m + 1).length);
+/** Le bilan d'une année : chaque lecture compte à sa date (une relecture compte une fois de plus, avec sa note). */
+function yearReview(entries: ReadEntry[], year: number) {
+  const read = readsInYear(entries, year);
+  const withPages = read.filter((e) => e.book.pageCount);
+  const pages = withPages.reduce((s, e) => s + (e.book.pageCount ?? 0), 0);
+  const rated = read.filter((e) => e.rating);
+  const months = MONTHS.map((_, m) => read.filter((e) => Number(e.readOn.slice(5, 7)) === m + 1).length);
   const byAuthor = new Map<string, number>();
-  for (const b of read) if (b.author) byAuthor.set(b.author, (byAuthor.get(b.author) ?? 0) + 1);
+  for (const e of read) if (e.book.author) byAuthor.set(e.book.author, (byAuthor.get(e.book.author) ?? 0) + 1);
   const [author, authorCount] = [...byAuthor].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  // Coups de cœur : trois livres différents (un livre relu deux fois n'occupe qu'une place, avec sa meilleure note).
+  const favorites: ReadEntry[] = [];
+  for (const e of [...rated].sort((a, b) => b.rating! - a.rating!)) {
+    if (favorites.length < 3 && !favorites.some((f) => f.book.id === e.book.id)) favorites.push(e);
+  }
   return {
     read,
     pages,
     pagesComplete: withPages.length === read.length,
-    avg: rated.length ? rated.reduce((s, b) => s + b.rating!, 0) / rated.length : null,
-    favorites: [...rated].sort((a, b) => b.rating! - a.rating!).slice(0, 3),
+    avg: rated.length ? rated.reduce((s, e) => s + e.rating!, 0) / rated.length : null,
+    favorites,
     months,
     bestMonth: Math.max(...months) > 0 ? months.indexOf(Math.max(...months)) : -1,
     author: authorCount >= 2 ? { name: author!, count: authorCount } : null,
-    longest: withPages.length ? withPages.reduce((a, b) => ((b.pageCount ?? 0) > (a.pageCount ?? 0) ? b : a)) : null,
+    longest: withPages.length ? withPages.reduce((a, e) => ((e.book.pageCount ?? 0) > (a.book.pageCount ?? 0) ? e : a)).book : null,
   };
 }
 
 export default function YearPage() {
-  const { ready, books, update, profile, readingGoal } = useLibrary();
+  const { ready, books, readings, update, profile, readingGoal } = useLibrary();
+  const entries = useMemo(() => readEntries(books, readings), [books, readings]);
   const thisYear = new Date().getFullYear();
   const years = useMemo(() => {
     const ys = new Set([thisYear]);
-    for (const b of books) if (b.status === "lu" && b.finishedAt) ys.add(Number(b.finishedAt.slice(0, 4)));
+    for (const e of entries) ys.add(Number(e.readOn.slice(0, 4)));
     return [...ys].filter((y) => y > 1900).sort((a, b) => b - a);
-  }, [books, thisYear]);
+  }, [entries, thisYear]);
   const [year, setYear] = useState(thisYear);
-  const r = useMemo(() => yearReview(books, year), [books, year]);
+  const r = useMemo(() => yearReview(entries, year), [entries, year]);
   const undated = books.filter((b) => b.status === "lu" && !b.finishedAt);
   const [shared, setShared] = useState(false);
 
   if (!ready) return <Loading />;
 
   async function share() {
-    const fav = r.favorites[0];
+    const fav = r.favorites[0]?.book;
     const text =
       `Mon année de lecture ${year} : ${plural(r.read.length, "livre")}` +
       (r.pages ? `, ${r.pagesComplete ? "" : "au moins "}${plural(r.pages, "page")}` : "") +
@@ -159,12 +165,13 @@ export default function YearPage() {
             <section className="space-y-3">
               <h2 className="smallcaps text-center text-xs text-parchment-mute">Coups de cœur</h2>
               <ul className="flex justify-center gap-4">
-                {r.favorites.map((b) => (
+                {r.favorites.map(({ book: b, rating, reread }) => (
                   <li key={b.id} className="w-24 text-center">
                     <Link href={`/livre/${b.id}`} className="block space-y-1.5">
                       <BookCover book={b} className="w-24 shadow-[0_10px_20px_-8px_rgba(0,0,0,0.9)]" />
                       <span className="block text-sm leading-tight text-parchment line-clamp-2">{b.title}</span>
-                      <Stars value={b.rating} size={12} />
+                      <Stars value={rating} size={12} />
+                      {reread && <span className="block text-xs italic text-brass-light">Relu</span>}
                     </Link>
                   </li>
                 ))}
@@ -175,10 +182,15 @@ export default function YearPage() {
           <section className="space-y-3">
             <h2 className="smallcaps text-center text-xs text-parchment-mute">Tous les livres de l&apos;année</h2>
             <ul className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-              {r.read.map((b) => (
-                <li key={b.id}>
-                  <Link href={`/livre/${b.id}`} aria-label={b.title}>
+              {r.read.map(({ book: b, readOn, reread }) => (
+                <li key={`${b.id}-${readOn}`}>
+                  <Link href={`/livre/${b.id}`} aria-label={reread ? `${b.title} (relu)` : b.title} className="relative block">
                     <BookCover book={b} className="w-full" />
+                    {reread && (
+                      <span className="absolute bottom-1 left-1 rounded-full bg-bottle/90 px-1.5 text-[0.65rem] italic text-parchment ring-1 ring-bottle-light/50">
+                        Relu
+                      </span>
+                    )}
                   </Link>
                 </li>
               ))}

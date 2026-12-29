@@ -16,11 +16,12 @@ import { Quotes } from "@/components/Quotes";
 import { LoanBox } from "@/components/LoanBox";
 import { SeriesField } from "@/components/SeriesField";
 import { Stars } from "@/components/Stars";
+import { Readings } from "@/components/Readings";
 import { BuyLinks } from "@/components/BuyLinks";
 
 export function BookDetail() {
   const { id } = useParams<{ id: string }>();
-  const { books, ready, update, setStatus, removeWithUndo } = useLibrary();
+  const { books, ready, update, setStatus, removeWithUndo, readingsReady } = useLibrary();
   const router = useRouter();
   const book = books.find((b) => b.id === id);
   const [fullSummary, setFullSummary] = useState(false);
@@ -38,7 +39,9 @@ export function BookDetail() {
 
   // Une date saisie reste visible (donc effaçable) même si le statut a changé depuis.
   const showStart = book.status === "en_cours" || book.status === "lu" || book.status === "abandonne" || !!book.startedAt;
-  const showEnd = book.status === "lu" || book.status === "abandonne" || !!book.finishedAt;
+  // Livre « Lu » : ses dates de fin sont dans « Mes lectures » (la première lecture est sa date de fin).
+  const journal = book.status === "lu" && readingsReady;
+  const showEnd = !journal && (book.status === "lu" || book.status === "abandonne" || !!book.finishedAt);
 
   return (
     <article className="rise mx-auto max-w-3xl space-y-7">
@@ -106,6 +109,8 @@ export function BookDetail() {
           </div>
         )}
       </section>
+
+      <Readings book={book} />
 
       {(!book.coverUrl || !book.summary || !book.isbn) && <Enrich book={book} onPatch={(p) => update(book.id, p)} />}
 

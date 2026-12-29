@@ -14,11 +14,19 @@ class Liked:
     vector: np.ndarray  # embedding normalisé
 
 
-def book_weight(status: str, rating: float | None) -> float:
+# Une relecture est un signal fort (on relit ce qu'on aime) : même règle que le moteur à la demande (recommend.ts).
+REREAD_BOOST = 1.5
+
+
+def book_weight(status: str, rating: float | None, reads: int = 1) -> float:
     """Poids d'un livre dans les goûts.
 
     Note 5 → +2.5, 4 → +1.5, 3 → +0.5, 2 → -0.5, 1 → -1.5 (un livre détesté repousse ce style).
-    Sans note : lu / en cours +0.5, pile / wishlist +0.3 (une envie dit aussi quelque chose), abandonné -0.5."""
+    Sans note : lu / en cours +0.5, pile / wishlist +0.3 (une envie dit aussi quelque chose), abandonné -0.5.
+    Relu (2 lectures ou plus) : poids ×1,5, ou +1,5 sans note. La note est celle de la relecture la plus récente :
+    relu puis noté 2★, le livre repousse comme avant."""
+    if reads >= 2 and (not rating or float(rating) > 2.5):
+        return (float(rating) - 2.5) * REREAD_BOOST if rating else 1.5
     if rating:
         return float(rating) - 2.5
     # « collection » (possédé, pas prévu à la lecture) ne dit rien des goûts : poids nul, comme un statut inconnu.

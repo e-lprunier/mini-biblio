@@ -2,7 +2,7 @@ import "server-only";
 import type { Book, BookCandidate, Recommendation } from "./types";
 import { findMatch, normalize, sameVolumes, toIsbn13, cleanIsbn } from "./normalize";
 import { google, hasGoogleKey, search } from "./sources";
-import { authorKey, countRefusals, dailyJitter, diversify, firstAuthor, isVagueTheme, refusalFactor, rotate, type Refusal } from "./recoSignals";
+import { tasteWeight, authorKey, countRefusals, dailyJitter, diversify, firstAuthor, isVagueTheme, refusalFactor, rotate, type Refusal } from "./recoSignals";
 
 /* Recommandations niveau 1 : « même auteur » et « même thème ».
    On part des livres que l'utilisateur a aimés (note ≥ 4), on en tire ses auteurs
@@ -11,19 +11,16 @@ import { authorKey, countRefusals, dailyJitter, diversify, firstAuthor, isVagueT
    Le lecteur est écouté (src/lib/recoSignals.ts) : ses « Pas pour moi » affaiblissent l'auteur ou le thème concerné,
    les livres montrés plusieurs jours sans réaction passent en fin de liste, et les graines tournent chaque jour. */
 
-export type SeedBook = Pick<Book, "title" | "author" | "isbn" | "categories" | "status" | "rating">;
+export type SeedBook = Pick<Book, "title" | "author" | "isbn" | "categories" | "status" | "rating"> & {
+  /** Nombre de lectures (journal) : 2 et plus = relu. */
+  reads?: number;
+};
 
 export const recKey = (b: Pick<BookCandidate, "isbn" | "title" | "author">) =>
   toIsbn13(cleanIsbn(b.isbn)) ?? `${normalize(b.title).slice(0, 50)}|${normalize(b.author).split(" ").pop() ?? ""}`;
 
 
-/** Poids d'un livre dans les goûts : 5★ → 2.5, 4★ → 1.5, lu sans note → 0.5. */
-function weight(b: SeedBook) {
-  if (b.rating) return Math.max(0, b.rating - 2.5);
-  if (b.status === "lu" || b.status === "en_cours") return 0.5;
-  if (b.status === "wishlist" || b.status === "pile") return 0.3; // une envie dit aussi quelque chose
-  return 0; // « Dans ma collection » : possédé sans intention de lecture, ne dit rien des goûts
-}
+const weight = tasteWeight;
 
 /** Ce que la page sait des réactions du lecteur. */
 export interface Signals {

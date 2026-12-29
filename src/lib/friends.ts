@@ -17,7 +17,7 @@ export type Relation = {
 
 export type FeedItem = {
   id: number;
-  kind: "commence" | "termine" | "wishlist" | "ajoute";
+  kind: "commence" | "termine" | "wishlist" | "ajoute" | "relu";
   /** Livre concerné, pour ouvrir sa fiche (null tant que la migration 0011 n'est pas passée). */
   bookId: string | null;
   title: string;

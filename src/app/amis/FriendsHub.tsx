@@ -257,7 +257,7 @@ function FeedCard({ g, onOpen, opening }: { g: FeedGroup; onOpen: (e: FeedItem) 
                 <p className="leading-tight text-parchment">{first.title}</p>
               )}
               {first.author && <p className="text-sm italic text-parchment-mute">{first.author}</p>}
-              {first.kind === "termine" && first.rating !== null && <Stars value={first.rating} size={14} />}
+              {(first.kind === "termine" || first.kind === "relu") && first.rating !== null && <Stars value={first.rating} size={14} />}
             </>
           )}
         </div>
