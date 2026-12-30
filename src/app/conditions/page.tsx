@@ -6,9 +6,9 @@ export const metadata: Metadata = { title: "Conditions d'utilisation" };
 
 export default function Conditions() {
   return (
-    <LegalPage title="Conditions d'utilisation" updated="27 décembre 2026">
+    <LegalPage title="Conditions d'utilisation" updated="30 décembre 2026">
       <p>
-        Mini-biblio est un projet personnel, gratuit, fourni « en l&apos;état », sans garantie de disponibilité. En créant
+        Mini-biblio est un projet personnel, gratuit pour l&apos;essentiel, fourni « en l&apos;état », sans garantie de disponibilité. En créant
         un compte, vous acceptez ces conditions.
       </p>
 
@@ -30,6 +30,18 @@ export default function Conditions() {
       <p>
         Les recherches et recommandations sont limitées pour éviter les abus. N&apos;essayez pas de contourner ces limites
         ni d&apos;accéder aux données d&apos;autres utilisateurs.
+      </p>
+
+      <h2>Ajout par photo et Premium</h2>
+      <p>
+        L&apos;ajout d&apos;un livre par photo est limité : 3 photos offertes par compte, puis 100 par mois civil (heure de
+        Paris, remise à zéro le 1er) avec l&apos;offre Premium. Une photo dont la lecture échoue n&apos;est pas décomptée. Le scan
+        du code-barres et la recherche restent gratuits et sans ce quota.
+      </p>
+      <p>
+        L&apos;abonnement Premium (3 € par mois ou 25 € par an) n&apos;est pas encore ouvert : aucun paiement n&apos;est possible
+        aujourd&apos;hui. Avant son ouverture, des conditions générales de vente (prix, durée, renouvellement, résiliation,
+        droit de rétractation) seront publiées ici.
       </p>
 
       <h2>Données personnelles</h2>

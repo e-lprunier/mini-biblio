@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, ImageUp, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
+import { Camera, Check, Gem, ImageUp, Loader2, PenLine, ScanBarcode, Search } from "lucide-react";
 import { useLibrary } from "@/lib/library";
 import { flyToShelf } from "@/lib/fly";
 import { lookupIsbn, lookupSeries, searchBooks } from "@/lib/lookup";
 import { apiFetch } from "@/lib/apiFetch";
+import { photosLeft, quotaLine, quotaReachedMessage, type PhotoQuota, type PremiumState } from "@/lib/premium";
 import { cleanIsbn, findMatch } from "@/lib/normalize";
 import { guessSaga } from "@/lib/series";
 import { SameBookPrompt } from "@/components/SameBookPrompt";
@@ -213,8 +214,41 @@ type PhotoState =
   | { step: "done"; url: string; read: { title: string; author: string; isbn: string | null } | null; books: BookCandidate[] }
   | { step: "error"; url: string | null; message: string };
 
+/** Le compteur de photos du lecteur (en ligne seulement ; null en mode local ou tant qu'il n'est pas chargé). */
+function usePhotoQuota() {
+  const { mode } = useLibrary();
+  const [quota, setQuota] = useState<PhotoQuota | null>(null);
+  useEffect(() => {
+    if (mode !== "cloud") return;
+    let alive = true;
+    apiFetch("/api/premium")
+      .then((r) => (r.ok ? (r.json() as Promise<PremiumState>) : null))
+      .then((s) => { if (alive && s?.photos) setQuota(s.photos); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [mode]);
+  return [quota, setQuota] as const;
+}
+
+/** Plus de photos : écran « Passe Premium » (gratuit) ou rendez-vous le mois prochain (Premium). */
+function QuotaReached({ quota }: { quota: PhotoQuota }) {
+  return (
+    <div className="panel space-y-3 p-5 text-center" role="status">
+      <Gem size={28} className="mx-auto text-brass" aria-hidden />
+      {quota.plan === "free" && <p className="gilt text-2xl">Passe Premium</p>}
+      <p className="text-parchment-dim">{quotaReachedMessage(quota)}</p>
+      {quota.plan === "free" && (
+        <Link href="/premium" className="btn-brass inline-flex items-center justify-center gap-2 px-5 py-2.5">
+          <Gem size={17} /> Découvrir Premium
+        </Link>
+      )}
+    </div>
+  );
+}
+
 function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; onSearch: (q: string) => void }) {
   const [state, setState] = useState<PhotoState>({ step: "idle" });
+  const [quota, setQuota] = usePhotoQuota();
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
 
@@ -234,6 +268,8 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
         body: JSON.stringify({ image: img.base64 }),
       });
       const data = await r.json().catch(() => ({}));
+      if (data.quota) setQuota(data.quota as PhotoQuota);
+      if (r.status === 403 && data.quota) return setState({ step: "idle" });
       if (!r.ok)
         return setState({ step: "error", url: img.url, message: data.error ?? "La lecture de la photo a échoué. Réessaie dans un instant." });
       setState({ step: "done", url: img.url, read: data.read ?? null, books: data.books ?? [] });
@@ -248,7 +284,21 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
       <input ref={gallery} type="file" accept="image/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
     </>
   );
-  const again = (label: string) => (
+  const counter = quota && (
+    <p className="text-center text-sm text-parchment-mute" aria-live="polite">
+      {quotaLine(quota)}
+      {quota.plan === "free" && photosLeft(quota) > 0 && (
+        <>
+          {" · "}
+          <Link href="/premium" className="text-brass underline-offset-4 hover:underline">100 par mois avec Premium</Link>
+        </>
+      )}
+    </p>
+  );
+  const again = (label: string) =>
+    quota && photosLeft(quota) === 0 ? (
+      <QuotaReached quota={quota} />
+    ) : (
     <div className="grid grid-cols-2 gap-2">
       <button onClick={() => camera.current?.click()} className="btn-brass flex items-center justify-center gap-2 py-2.5">
         <Camera size={17} /> {label}
@@ -257,7 +307,15 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
         <ImageUp size={17} /> Depuis la galerie
       </button>
     </div>
-  );
+    );
+
+  if (state.step === "idle" && quota && photosLeft(quota) === 0)
+    return (
+      <div className="space-y-4">
+        <QuotaReached quota={quota} />
+        {counter}
+      </div>
+    );
 
   if (state.step === "idle")
     return (
@@ -269,6 +327,7 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
           <p className="text-sm text-parchment-mute">Pratique pour les livres sans code-barres : anciennes éditions, livres d&apos;occasion.</p>
         </div>
         {again("Prendre une photo")}
+        {counter}
         <p className="text-center text-xs italic text-parchment-mute">
           La photo est envoyée à Claude (Anthropic) pour être lue, puis oubliée : mini-biblio ne la conserve pas.
         </p>
@@ -299,6 +358,7 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
           <p className="text-parchment-dim">{state.message}</p>
         </div>
         {again("Reprendre une photo")}
+        {counter}
       </div>
     );
 
@@ -334,6 +394,7 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
         </button>
       )}
       {again("Une autre photo")}
+      {counter}
     </div>
   );
 }

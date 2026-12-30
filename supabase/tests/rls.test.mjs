@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0016), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0017), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -619,4 +619,124 @@ test("suppression de compte : les lectures partent avec le compte", async () => 
   assert.equal((await admin("select count(*)::int n from public.readings where user_id = $1", [ids.joel]))[0].n, 1);
   await as("joel", "select public.delete_my_account()");
   assert.equal((await admin("select count(*)::int n from public.readings where user_id = $1", [ids.joel]))[0].n, 0);
+});
+
+/* ───────── 0017 : Premium (préparation) ───────── */
+
+const quota = async (user, at) =>
+  (await admin("select * from public.photo_quota_take($1, $2)", [ids[user], at]))[0];
+
+test("la migration 0017 est rejouable", async () => {
+  await db.exec(load("0017_premium.sql"));
+  await db.exec(load("0017_premium.sql"));
+});
+
+test("premium : chacun lit son abonnement, personne ne s'accorde le Premium", async () => {
+  await addUser("kim");
+  await addUser("lea");
+  await admin("insert into public.subscriptions (user_id, plan, source) values ($1, 'premium', 'manual')", [ids.kim]);
+  assert.equal((await as("kim", "select plan from public.subscriptions"))[0].plan, "premium");
+  assert.equal((await as("lea", "select count(*)::int n from public.subscriptions"))[0].n, 0);
+  // écritures directes interdites, y compris sur sa propre ligne
+  await assert.rejects(as("lea", "insert into public.subscriptions (user_id, plan) values ($1, 'premium')", [ids.lea]));
+  await assert.rejects(as("kim", "update public.subscriptions set current_period_end = null where user_id = $1", [ids.kim]));
+  await assert.rejects(as("kim", "delete from public.subscriptions where user_id = $1", [ids.kim]));
+  // les fonctions qui décident ou écrivent sont réservées au serveur
+  for (const sql of [
+    "select public.premium_status($1)",
+    "select * from public.photo_quota_take($1)",
+    "select * from public.photo_quota_status($1)",
+    "select public.photo_quota_give_back($1, 'gratuit')",
+    "select private.is_premium($1)",
+    "select public.apply_stripe_subscription($1, 'cus_x', 'sub_x', true, 'active', null, now())",
+  ])
+    await assert.rejects(as("lea", sql, [ids.lea]), /permission denied/, sql);
+  // compteur : aucune écriture directe
+  await assert.rejects(as("lea", "insert into public.photo_usage (user_id, bucket, used) values ($1, 'gratuit', 0)", [ids.lea]));
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.kim]))[0].premium, true);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.lea]))[0].premium, false);
+});
+
+test("premium : une date de fin passée ou un statut impayé rend gratuit", async () => {
+  await admin("update public.subscriptions set current_period_end = now() - interval '1 day' where user_id = $1", [ids.kim]);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.kim]))[0].premium, false);
+  await admin("update public.subscriptions set current_period_end = now() + interval '1 day', status = 'past_due' where user_id = $1", [ids.kim]);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.kim]))[0].premium, false);
+  await admin("update public.subscriptions set current_period_end = null, status = 'active' where user_id = $1", [ids.kim]);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.kim]))[0].premium, true);
+});
+
+test("photos : 3 offertes à vie en gratuit, puis refus sans rien compter", async () => {
+  const at = "2027-01-10T12:00:00Z";
+  for (const n of [1, 2, 3]) assert.deepEqual(await quota("lea", at), { allowed: true, plan: "free", bucket: "gratuit", used: n, quota: 3 });
+  assert.deepEqual(await quota("lea", at), { allowed: false, plan: "free", bucket: "gratuit", used: 3, quota: 3 });
+  // « à vie » : un autre mois ne remet rien à zéro
+  assert.equal((await quota("lea", "2027-06-01T12:00:00Z")).allowed, false);
+  // une photo rendue (lecture échouée) redevient disponible, jamais sous zéro
+  await admin("select public.photo_quota_give_back($1, 'gratuit')", [ids.lea]);
+  assert.deepEqual(await quota("lea", at), { allowed: true, plan: "free", bucket: "gratuit", used: 3, quota: 3 });
+  await admin("select public.photo_quota_give_back($1, '2099-01')", [ids.lea]); // période sans ligne : sans effet
+  assert.equal((await admin("select used from public.photo_usage where user_id = $1 and bucket = 'gratuit'", [ids.lea]))[0].used, 3);
+  // chacun lit son compteur, pas celui des autres
+  assert.equal((await as("lea", "select count(*)::int n from public.photo_usage"))[0].n, 1);
+  assert.equal((await as("kim", "select count(*)::int n from public.photo_usage where user_id = $1", [ids.lea]))[0].n, 0);
+});
+
+test("photos : 100 par mois civil en Premium, remise à zéro le 1er à minuit heure de Paris", async () => {
+  // 31 janvier 23 h 30 à Paris = 22 h 30 UTC : encore janvier
+  const jan = "2027-01-31T22:30:00Z";
+  for (let i = 1; i <= 100; i++) assert.equal((await quota("kim", jan)).used, i);
+  assert.deepEqual(await quota("kim", jan), { allowed: false, plan: "premium", bucket: "2027-01", used: 100, quota: 100 });
+  // 1er février 0 h 30 à Paris = 31 janvier 23 h 30 UTC : nouveau mois
+  assert.deepEqual(await quota("kim", "2027-01-31T23:30:00Z"), { allowed: true, plan: "premium", bucket: "2027-02", used: 1, quota: 100 });
+  // l'heure d'été ne décale rien : 1er avril 0 h 30 à Paris = 31 mars 22 h 30 UTC
+  assert.equal((await quota("kim", "2027-03-31T22:30:00Z")).bucket, "2027-04");
+  // l'état sans rien compter
+  const st = (await admin("select * from public.photo_quota_status($1, '2027-02-15T12:00:00Z')", [ids.kim]))[0];
+  assert.deepEqual(st, { plan: "premium", bucket: "2027-02", used: 1, quota: 100 });
+});
+
+test("photos : des appels simultanés ne dépassent jamais le quota", async () => {
+  await addUser("mia");
+  const at = "2027-03-03T10:00:00Z";
+  const results = await Promise.all(Array.from({ length: 12 }, () => quota("mia", at)));
+  assert.equal(results.filter((r) => r.allowed).length, 3);
+  assert.equal((await admin("select used from public.photo_usage where user_id = $1", [ids.mia]))[0].used, 3);
+});
+
+test("webhook Stripe : passe en Premium, ignore un événement plus ancien, repasse en gratuit", async () => {
+  await addUser("noe");
+  const apply = (user, customer, premium, status, end, at) =>
+    admin("select public.apply_stripe_subscription($1, $2, 'sub_noe', $3, $4, $5, $6) ok", [user, customer, premium, status, end, at]);
+  const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  assert.equal((await apply(ids.noe, "cus_noe", true, "active", future, "2027-01-01T00:00:00Z"))[0].ok, true);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.noe]))[0].premium, true);
+  // événement plus ancien : ignoré
+  assert.equal((await apply(null, "cus_noe", false, "canceled", null, "2026-12-01T00:00:00Z"))[0].ok, false);
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.noe]))[0].premium, true);
+  // fin d'abonnement, retrouvée par le client Stripe seul
+  assert.equal((await apply(null, "cus_noe", false, "canceled", null, "2027-01-15T00:00:00Z"))[0].ok, true);
+  const [s] = await admin("select plan, status, source, stripe_customer_id from public.subscriptions where user_id = $1", [ids.noe]);
+  assert.deepEqual(s, { plan: "free", status: "canceled", source: "stripe", stripe_customer_id: "cus_noe" });
+  assert.equal((await admin("select premium from public.premium_status($1)", [ids.noe]))[0].premium, false);
+  // client inconnu : rien n'est créé
+  assert.equal((await apply(null, "cus_inconnu", true, "active", null, "2027-01-20T00:00:00Z"))[0].ok, false);
+});
+
+test("me prévenir au lancement : chacun ajoute ou retire le sien, sans voir les autres", async () => {
+  await as("lea", "insert into public.premium_interest default values");
+  await as("lea", "insert into public.premium_interest default values on conflict do nothing");
+  await assert.rejects(as("lea", "insert into public.premium_interest (user_id) values ($1)", [ids.kim]), /row-level security/);
+  assert.equal((await as("kim", "select count(*)::int n from public.premium_interest"))[0].n, 0);
+  assert.equal((await as("lea", "select count(*)::int n from public.premium_interest"))[0].n, 1);
+  await assert.rejects(as(null, "insert into public.premium_interest default values"));
+  await as("lea", "delete from public.premium_interest");
+  assert.equal((await admin("select count(*)::int n from public.premium_interest"))[0].n, 0);
+});
+
+test("suppression de compte : abonnement, compteur et intérêt partent avec le compte", async () => {
+  await as("kim", "insert into public.premium_interest default values");
+  await as("kim", "select public.delete_my_account()");
+  for (const t of ["subscriptions", "photo_usage", "premium_interest"])
+    assert.equal((await admin(`select count(*)::int n from public.${t} where user_id = $1`, [ids.kim]))[0].n, 0, t);
 });

@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test:db": "node --test supabase/tests/rls.test.mjs",
     "test:unit": "node --import jiti/register --test src/lib/*.test.ts",
-    "test:recherche": "node --import jiti/register scripts/searchBench.ts"
+    "test:recherche": "node --import jiti/register scripts/searchBench.ts",
+    "test:photos": "node --import jiti/register scripts/photoBench.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

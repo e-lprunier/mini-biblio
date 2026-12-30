@@ -16,7 +16,7 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 - **Ajout express**
   - 📷 scan du code-barres ISBN avec la caméra ;
   - 🔎 recherche avec suggestions (titre, auteur ou ISBN) ;
-  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clé `ANTHROPIC_API_KEY` ; sans elle, l'onglet Photo affiche « à venir ») ;
+  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clés `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` ; sans elles, l'onglet Photo affiche « à venir ») : 3 photos offertes, puis 100 par mois avec Premium (voir [Premium](#-premium)) ;
   - ✍️ saisie manuelle en dernier recours.
 
   Titre, auteur, couverture, résumé, catégories et nombre de pages sont récupérés automatiquement (Google Books, Open Library en secours).
@@ -59,7 +59,11 @@ npm run dev        # http://localhost:3000 (mode local)
 3. Supabase → *Authentication → URL Configuration* : Site URL = l'URL de l'app, Redirect URL = `https://<app>/**`.
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
-6. (Optionnel) Variable `ANTHROPIC_API_KEY` pour l'ajout par photo. Chaque photo coûte environ 1 à 2 centimes ; l'app limite chaque utilisateur à 6 photos par minute et 30 par jour (par instance Vercel). Fixe aussi une limite de dépense dans la console Anthropic.
+6. (Optionnel) Variables `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` (secrète, jamais en `NEXT_PUBLIC_`) pour l'ajout par photo,
+   et migration `0017_premium.sql`. Le compteur est tenu en base : 3 photos offertes à vie, 100 par mois civil en Premium.
+   S'y ajoutent 6 photos par minute et 30 par jour et par utilisateur (en mémoire, par instance Vercel). Fixe aussi une
+   limite de dépense dans la console Anthropic. `COUVERTURE_MODEL` choisit le modèle (Opus 5.5 par défaut ; voir
+   `scripts/photoBench.ts`).
 
 7. *Authentication → Emails* : SMTP personnalisé (par exemple Resend) et modèles en français, à copier depuis `supabase/templates/` :
    `confirmation.html` dans « Confirm signup », `mot-de-passe.html` dans « Reset Password ». Leurs liens passent par `/confirmer`
@@ -235,9 +239,72 @@ Il faut : Git Bash (gpg et tar sont inclus), `psql` 17 ou plus récent (installe
    Configuration*, Google, SMTP et modèles d'e-mails (étape 7 plus haut), CAPTCHA Turnstile ; dans GitHub, les secrets
    `SUPABASE_DB_URL` et `SUPABASE_SERVICE_ROLE_KEY`. Les comptes, mots de passe et sessions sont conservés.
 
+## 💎 Premium
+
+Premium donne 100 photos de couverture par mois (et, plus tard, des statistiques et un bilan annuel détaillé), pour
+3 € par mois ou 25 € par an. **Le paiement est éteint** : la page `/premium` affiche « Bientôt disponible » et
+« Me prévenir au lancement » (enregistré dans `premium_interest`, pour mesurer la demande).
+
+- **Droits** (`0017_premium.sql`) : table `subscriptions` (plan, statut, date de fin, origine `manual` ou `stripe`).
+  Chacun lit la sienne ; seul le serveur (clé `service_role`) écrit. La règle « est Premium » est en base
+  (`private.is_premium`) et, côté serveur, passe par une seule fonction : `isPremium()` de `src/lib/premiumServer.ts`.
+- **Quotas** : `photo_usage`, réservé avant l'appel à Claude par `photo_quota_take` (une seule instruction, atomique :
+  des appels simultanés ne dépassent jamais le quota) et rendu par `photo_quota_give_back` si la lecture échoue.
+- **Paiement** : Stripe Checkout, portail client et webhook (`src/app/api/premium/*`), sans dépendance. Le webhook,
+  à signature vérifiée, est la seule source de vérité : abonnement actif → Premium ; fin ou échec de paiement → gratuit.
+
+### Activer ou retirer le Premium à la main (avant le lancement)
+
+Supabase → *SQL Editor* :
+
+```sql
+-- Activer (sans date de fin)
+insert into public.subscriptions (user_id, plan, status, source)
+select id, 'premium', 'active', 'manual' from auth.users where email = 'adresse@exemple.fr'
+on conflict (user_id) do update set plan = 'premium', status = 'active', source = 'manual',
+  current_period_end = null, updated_at = now();
+
+-- Désactiver
+update public.subscriptions set plan = 'free', updated_at = now()
+where user_id = (select id from auth.users where email = 'adresse@exemple.fr');
+
+-- Vérifier
+select s.plan, s.status, s.source, s.current_period_end from public.subscriptions s
+join auth.users u on u.id = s.user_id where u.email = 'adresse@exemple.fr';
+```
+
+### Essayer le paiement en mode test (en local)
+
+1. Compte Stripe en **mode test** ; deux prix récurrents (3 €/mois, 25 €/an) ; dans `.env.local` :
+   `PREMIUM_PAYMENTS_ENABLED=true`, `STRIPE_SECRET_KEY=sk_test_…`, `STRIPE_PRICE_MONTHLY=price_…`,
+   `STRIPE_PRICE_YEARLY=price_…`, `SUPABASE_SERVICE_ROLE_KEY=…`.
+2. `stripe listen --forward-to localhost:3000/api/premium/webhook` donne le `STRIPE_WEBHOOK_SECRET=whsec_…` à ajouter.
+3. Payer avec la carte de test `4242 4242 4242 4242` ; le compte passe Premium à la réception du webhook.
+   Une clé `sk_live_…` est refusée tant que `PREMIUM_LIVE` ne vaut pas `true`.
+
+### Le jour du lancement
+
+1. **Légal d'abord** (le service devient commercial) : statut (micro-entreprise par exemple) et SIRET ;
+   **mentions légales** (nom, adresse, SIRET, hébergeurs) ; **CGV** (prix TTC, durée, renouvellement automatique,
+   résiliation, médiation de la consommation) ; **droit de rétractation** de 14 jours (art. L221-18 du Code de la
+   consommation) : le rembourser, ou faire renoncer expressément le lecteur lors du paiement pour un accès immédiat
+   (art. L221-28) ; TVA ou mention « TVA non applicable, art. 293 B du CGI » en franchise. À faire relire.
+2. **Vercel Pro** : le plan Hobby est réservé à un usage non commercial.
+3. **Stripe en mode réel** : activer le compte (identité, IBAN), recréer les deux prix, activer le portail client
+   (*Settings → Billing → Customer portal* : résiliation et changement de formule).
+4. **Webhook** : *Developers → Webhooks* → `https://<app>/api/premium/webhook`, événements
+   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`,
+   `invoice.paid`, `invoice.payment_failed`.
+5. **Variables Vercel** (Production) : `STRIPE_SECRET_KEY=sk_live_…`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_MONTHLY`,
+   `STRIPE_PRICE_YEARLY`, `PREMIUM_LIVE=true`, puis `PREMIUM_PAYMENTS_ENABLED=true` en dernier ; redéployer.
+6. Vérifier avec un vrai abonnement (puis le rembourser) ; prévenir les lecteurs inscrits dans `premium_interest`.
+7. Mettre à jour `/conditions` (CGV) et `/confidentialite` (Stripe comme destinataire) avant d'ouvrir.
+
 ## Feuille de route
 
 - [x] **V1** : ajout (scan, recherche), statuts, « déjà possédé », liens d'achat, import, design, PWA
 - [x] **V2** : comptes, profils public/privé, recommandations par auteurs et thèmes, puis par similarité des résumés (embeddings) — voir [`recos/`](recos/)
 - [x] Ajout par photo de couverture (Claude), avec quotas par utilisateur
+- [ ] Premium : tout est prêt, paiement éteint (voir [Premium](#-premium))
 - [ ] Recommandations via LLM
