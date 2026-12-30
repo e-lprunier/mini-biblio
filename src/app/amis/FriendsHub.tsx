@@ -13,6 +13,7 @@ import type { Book } from "@/lib/types";
 import { Avatar } from "@/components/Avatar";
 import { BookCover } from "@/components/BookCover";
 import { FriendBook } from "@/components/FriendBook";
+import { PremiumBadge } from "@/components/PremiumBadge";
 import { PseudoChooser } from "@/components/PseudoChooser";
 import { Stars } from "@/components/Stars";
 import { Loading } from "@/components/ClassicLibrary";
@@ -249,7 +250,12 @@ function FeedCard({ g, onOpen, opening }: { g: FeedGroup; onOpen: (e: FeedItem) 
             <Link href={`/u/${first.username}`} className="text-parchment hover:text-brass-light">{name}</Link>{" "}
             {feedVerb(g.kind, g.items.length)} · <time dateTime={first.createdAt} className="text-parchment-mute">{time}</time>
           </p>
-          {one && (
+          {g.kind === "premium" && (
+            <Link href="/premium" className="inline-flex items-center gap-2 text-sm text-brass-light hover:text-brass">
+              <PremiumBadge size={20} /> Découvrir Premium
+            </Link>
+          )}
+          {one && g.kind !== "premium" && (
             <>
               {first.bookId ? (
                 <button onClick={() => onOpen(first)} className="block text-left leading-tight text-parchment hover:text-brass-light">{first.title}</button>
@@ -261,7 +267,7 @@ function FeedCard({ g, onOpen, opening }: { g: FeedGroup; onOpen: (e: FeedItem) 
             </>
           )}
         </div>
-        {one && <FeedCover e={first} onOpen={onOpen} opening={opening} className="w-12 shrink-0" />}
+        {one && g.kind !== "premium" && <FeedCover e={first} onOpen={onOpen} opening={opening} className="w-12 shrink-0" />}
       </div>
       {!one && (
         <ul className="no-scrollbar -mx-3 flex gap-3 overflow-x-auto px-3 pb-1">

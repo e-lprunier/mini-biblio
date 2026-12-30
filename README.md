@@ -16,7 +16,7 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 - **Ajout express**
   - 📷 scan du code-barres ISBN avec la caméra ;
   - 🔎 recherche avec suggestions (titre, auteur ou ISBN) ;
-  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clés `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` ; sans elles, l'onglet Photo affiche « à venir ») : 3 photos offertes, puis 100 par mois avec Premium (voir [Premium](#-premium)) ;
+  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clés `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` ; sans elles, l'onglet Photo affiche « à venir ») réservé aux membres Premium, 100 photos par mois (voir [Premium](#-premium)) ;
   - ✍️ saisie manuelle en dernier recours.
 
   Titre, auteur, couverture, résumé, catégories et nombre de pages sont récupérés automatiquement (Google Books, Open Library en secours).
@@ -60,7 +60,7 @@ npm run dev        # http://localhost:3000 (mode local)
 4. (Optionnel) *Authentication → Sign In / Providers → Google* pour « Continuer avec Google ».
 5. Variable `GOOGLE_BOOKS_API_KEY` (clé gratuite Google Cloud, API « Books ») pour les résumés, couvertures et recommandations.
 6. (Optionnel) Variables `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` (secrète, jamais en `NEXT_PUBLIC_`) pour l'ajout par photo,
-   et migration `0017_premium.sql`. Le compteur est tenu en base : 3 photos offertes à vie, 100 par mois civil en Premium.
+   et migrations `0017_premium.sql` et `0018_premium_badge_photos.sql`. Le compteur est tenu en base : la photo est réservée à Premium, 100 par mois civil.
    S'y ajoutent 6 photos par minute et 30 par jour et par utilisateur (en mémoire, par instance Vercel). Fixe aussi une
    limite de dépense dans la console Anthropic. `COUVERTURE_MODEL` choisit le modèle (Opus 5.5 par défaut ; voir
    `scripts/photoBench.ts`).

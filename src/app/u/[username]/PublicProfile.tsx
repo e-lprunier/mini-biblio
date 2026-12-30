@@ -14,7 +14,8 @@ import { Avatar } from "@/components/Avatar";
 import { Stats } from "@/components/Stats";
 import { Books, ViewToggle, useView } from "@/components/Books";
 import { FriendBook } from "@/components/FriendBook";
-import { blockUser, removeFriend, respond, sendRequest } from "@/lib/friends";
+import { PremiumBadge } from "@/components/PremiumBadge";
+import { blockUser, removeFriend, respond, sendRequest, usePremiumBadge } from "@/lib/friends";
 
 /** Lien avec le lecteur affiché (fonction profile_lookup, migration 0005) ; null si non connecté. */
 type Rel = "moi" | "ami" | "envoyee" | "recue" | "aucune" | null;
@@ -27,6 +28,7 @@ export function PublicProfile() {
   const [view, setView] = useView();
   const [version, setVersion] = useState(0); // recharge après une action (ami accepté, bloqué…)
   const [opened, setOpened] = useState<Book | null>(null);
+  const premium = usePremiumBadge(username);
   useDocumentTitle("profile" in state ? state.profile.displayName || `@${state.profile.username}` : `@${username}`);
 
   useEffect(() => {
@@ -76,7 +78,10 @@ export function PublicProfile() {
       <header className="flex items-center gap-4">
         <Avatar url={profile.avatarUrl} name={profile.displayName || profile.username} size={76} />
         <div className="min-w-0">
-          <h1 className="gilt text-3xl leading-tight">{profile.displayName || profile.username}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="gilt min-w-0 text-3xl leading-tight">{profile.displayName || profile.username}</h1>
+            {premium && <PremiumBadge />}
+          </div>
           <p className="text-parchment-mute">@{profile.username}</p>
           {profile.bio && <p className="mt-1 italic text-parchment-dim">{profile.bio}</p>}
         </div>

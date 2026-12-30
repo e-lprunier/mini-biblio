@@ -1,4 +1,4 @@
-/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0017), sur un Postgres en mémoire (PGlite).
+/* Tests de la RLS et des fonctions d'amitié (migrations 0001 → 0018), sur un Postgres en mémoire (PGlite).
    Lancer : npm run test:db
    L'environnement imite Supabase : rôles anon / authenticated, auth.users, auth.uid() lu dans la session,
    droits par défaut accordés aux deux rôles (comme sur Supabase), RLS active.
@@ -629,6 +629,8 @@ const quota = async (user, at) =>
 test("la migration 0017 est rejouable", async () => {
   await db.exec(load("0017_premium.sql"));
   await db.exec(load("0017_premium.sql"));
+  // 0016, rejouée plus haut, a remis la liste des types du fil sans « premium » : les migrations se rejouent dans l'ordre.
+  await db.exec(load("0018_premium_badge_photos.sql"));
 });
 
 test("premium : chacun lit son abonnement, personne ne s'accorde le Premium", async () => {
@@ -666,20 +668,20 @@ test("premium : une date de fin passée ou un statut impayé rend gratuit", asyn
   assert.equal((await admin("select premium from public.premium_status($1)", [ids.kim]))[0].premium, true);
 });
 
-test("photos : 3 offertes à vie en gratuit, puis refus sans rien compter", async () => {
+test("photos : réservées à Premium, refusées d'emblée sans Premium sans rien compter", async () => {
   const at = "2027-01-10T12:00:00Z";
-  for (const n of [1, 2, 3]) assert.deepEqual(await quota("lea", at), { allowed: true, plan: "free", bucket: "gratuit", used: n, quota: 3 });
-  assert.deepEqual(await quota("lea", at), { allowed: false, plan: "free", bucket: "gratuit", used: 3, quota: 3 });
-  // « à vie » : un autre mois ne remet rien à zéro
-  assert.equal((await quota("lea", "2027-06-01T12:00:00Z")).allowed, false);
-  // une photo rendue (lecture échouée) redevient disponible, jamais sous zéro
+  for (let i = 0; i < 3; i++)
+    assert.deepEqual(await quota("lea", at), { allowed: false, plan: "free", bucket: "gratuit", used: 0, quota: 0 });
+  assert.equal((await admin("select count(*)::int n from public.photo_usage where user_id = $1", [ids.lea]))[0].n, 0);
+  // rendre une photo sans ligne : sans effet, jamais sous zéro
   await admin("select public.photo_quota_give_back($1, 'gratuit')", [ids.lea]);
-  assert.deepEqual(await quota("lea", at), { allowed: true, plan: "free", bucket: "gratuit", used: 3, quota: 3 });
-  await admin("select public.photo_quota_give_back($1, '2099-01')", [ids.lea]); // période sans ligne : sans effet
-  assert.equal((await admin("select used from public.photo_usage where user_id = $1 and bucket = 'gratuit'", [ids.lea]))[0].used, 3);
+  assert.equal((await admin("select count(*)::int n from public.photo_usage where user_id = $1", [ids.lea]))[0].n, 0);
+  assert.deepEqual((await admin("select * from public.photo_quota_status($1, $2)", [ids.lea, at]))[0], { plan: "free", bucket: "gratuit", used: 0, quota: 0 });
   // chacun lit son compteur, pas celui des autres
-  assert.equal((await as("lea", "select count(*)::int n from public.photo_usage"))[0].n, 1);
-  assert.equal((await as("kim", "select count(*)::int n from public.photo_usage where user_id = $1", [ids.lea]))[0].n, 0);
+  await quota("kim", at);
+  assert.equal((await as("lea", "select count(*)::int n from public.photo_usage"))[0].n, 0);
+  assert.equal((await as("kim", "select count(*)::int n from public.photo_usage where user_id = $1", [ids.kim]))[0].n, 1);
+  await admin("delete from public.photo_usage where user_id = $1", [ids.kim]);
 });
 
 test("photos : 100 par mois civil en Premium, remise à zéro le 1er à minuit heure de Paris", async () => {
@@ -698,10 +700,12 @@ test("photos : 100 par mois civil en Premium, remise à zéro le 1er à minuit h
 
 test("photos : des appels simultanés ne dépassent jamais le quota", async () => {
   await addUser("mia");
+  await admin("insert into public.subscriptions (user_id, plan, source) values ($1, 'premium', 'manual')", [ids.mia]);
   const at = "2027-03-03T10:00:00Z";
+  await admin("insert into public.photo_usage (user_id, bucket, used) values ($1, '2027-03', 97)", [ids.mia]);
   const results = await Promise.all(Array.from({ length: 12 }, () => quota("mia", at)));
   assert.equal(results.filter((r) => r.allowed).length, 3);
-  assert.equal((await admin("select used from public.photo_usage where user_id = $1", [ids.mia]))[0].used, 3);
+  assert.equal((await admin("select used from public.photo_usage where user_id = $1", [ids.mia]))[0].used, 100);
 });
 
 test("webhook Stripe : passe en Premium, ignore un événement plus ancien, repasse en gratuit", async () => {
@@ -739,4 +743,69 @@ test("suppression de compte : abonnement, compteur et intérêt partent avec le 
   await as("kim", "select public.delete_my_account()");
   for (const t of ["subscriptions", "photo_usage", "premium_interest"])
     assert.equal((await admin(`select count(*)::int n from public.${t} where user_id = $1`, [ids.kim]))[0].n, 0, t);
+});
+
+/* ───────── 0018 : badge Premium et « est maintenant Premium » dans le fil ───────── */
+
+test("la migration 0018 est rejouable", async () => {
+  await db.exec(load("0018_premium_badge_photos.sql"));
+  await db.exec(load("0018_premium_badge_photos.sql"));
+});
+
+const premiumEvents = async (user) =>
+  (await admin("select count(*)::int n from public.activity where user_id = $1 and kind = 'premium'", [ids[user]]))[0].n;
+const badge = (viewer, username) => as(viewer, "select public.premium_badge($1) b", [username]).then((r) => r[0].b);
+
+test("fil : devenir Premium publie un seul événement, visible des amis, sans livre", async () => {
+  await addUser("oto");
+  await addUser("pia");
+  await addUser("rui");
+  assert.equal((await as("oto", "select public.send_friend_request('pia') r"))[0].r, "envoyee");
+  await as("pia", "select public.respond_friend_request($1, true)", [ids.oto]);
+  await admin("insert into public.subscriptions (user_id, plan, source) values ($1, 'premium', 'manual')", [ids.oto]);
+  assert.equal(await premiumEvents("oto"), 1);
+  const feed = await as("pia", "select kind, username, book_id, title from public.friend_activity() where kind = 'premium'");
+  assert.deepEqual(feed, [{ kind: "premium", username: "oto", book_id: null, title: "" }]);
+  // pas ami : rien dans son fil
+  assert.equal((await as("rui", "select count(*)::int n from public.friend_activity() where kind = 'premium'"))[0].n, 0);
+  // une mise à jour qui le laisse Premium ne republie rien
+  await admin("update public.subscriptions set updated_at = now() where user_id = $1", [ids.oto]);
+  assert.equal(await premiumEvents("oto"), 1);
+  // redevenir gratuit ne publie rien ; repasser Premium remplace l'ancien événement par un nouveau, en tête du fil
+  const [{ id: first }] = await admin("select id from public.activity where user_id = $1 and kind = 'premium'", [ids.oto]);
+  await admin("update public.subscriptions set plan = 'free' where user_id = $1", [ids.oto]);
+  assert.equal(await premiumEvents("oto"), 1);
+  await admin("update public.subscriptions set plan = 'premium' where user_id = $1", [ids.oto]);
+  const [{ id: again }] = await admin("select id from public.activity where user_id = $1 and kind = 'premium'", [ids.oto]);
+  assert.ok(Number(again) > Number(first));
+  // le webhook Stripe publie aussi
+  await admin("select public.apply_stripe_subscription($1, 'cus_rui', 'sub_rui', true, 'active', null, now())", [ids.rui]);
+  assert.equal(await premiumEvents("rui"), 1);
+  // personne ne publie un faux « Premium » à la main
+  await assert.rejects(as("pia", "insert into public.activity (user_id, kind, title) values ($1, 'premium', '')", [ids.pia]));
+  // un événement de livre garde son livre obligatoire
+  await assert.rejects(admin("insert into public.activity (user_id, kind, title) values ($1, 'ajoute', 'x')", [ids.pia]), /activity_livre_ok/);
+});
+
+test("badge : visible comme le profil, jamais si l'un a bloqué l'autre", async () => {
+  // oto (privé, Premium) : visible par lui-même et son amie pia, pas par rui ni par un visiteur
+  assert.equal(await badge("oto", "oto"), true);
+  assert.equal(await badge("pia", "OTO"), true);
+  assert.equal(await badge("rui", "oto"), false);
+  assert.equal(await badge(null, "oto"), false);
+  // profil public : visible de tous, même sans être connecté
+  await admin("update public.profiles set is_public = true where id = $1", [ids.oto]);
+  assert.equal(await badge(null, "oto"), true);
+  assert.equal(await badge("rui", "oto"), true);
+  // blocage : plus rien
+  await as("rui", "select public.block_user('oto')");
+  assert.equal(await badge("rui", "oto"), false);
+  // non Premium, ou pseudo inconnu : faux
+  assert.equal(await badge("pia", "pia"), false);
+  assert.equal(await badge(null, "personne_xyz"), false);
+});
+
+test("suppression de compte : l'événement Premium part avec le compte", async () => {
+  await as("oto", "select public.delete_my_account()");
+  assert.equal(await premiumEvents("oto"), 0);
 });
