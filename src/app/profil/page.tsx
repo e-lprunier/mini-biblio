@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Globe, HardDrive, Loader2, Lock, LogOut, Star, Users } from "lucide-react";
+import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Gem, Globe, HardDrive, Loader2, Lock, LogOut, Star, Users } from "lucide-react";
 import { useFriends } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { findDuplicates } from "@/lib/normalize";
@@ -62,7 +62,7 @@ export default function ProfilePage() {
         </nav>
       )}
 
-      <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan, sagas, doublons et import">
+      <nav className="grid gap-3 sm:grid-cols-2" aria-label="Bilan, sagas, doublons, import et Premium">
         <Link href="/bilan" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
           <CalendarHeart size={20} className="shrink-0 text-brass" />
           <span>
@@ -92,6 +92,13 @@ export default function ProfilePage() {
           <span>
             <span className="block text-parchment">Importer depuis Goodreads</span>
             <span className="block text-sm text-parchment-mute">Tes livres, notes et dates de lecture</span>
+          </span>
+        </Link>
+        <Link href="/premium" className="panel flex items-center gap-3 p-4 hover:border-brass/50">
+          <Gem size={20} className="shrink-0 text-brass" />
+          <span>
+            <span className="block text-parchment">Premium</span>
+            <span className="block text-sm text-parchment-mute">100 photos de couverture par mois, et bientôt plus</span>
           </span>
         </Link>
       </nav>

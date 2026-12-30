@@ -48,26 +48,39 @@ export interface GuardOptions {
 }
 
 /** Renvoie une réponse d'erreur (401 / 429) si la requête doit être refusée, sinon `null`. */
-export async function guard(req: NextRequest, { name, limit, windowMs, message }: GuardOptions): Promise<NextResponse | null> {
+export async function guard(req: NextRequest, options: GuardOptions): Promise<NextResponse | null> {
+  const r = await guardUser(req, options);
+  return "denied" in r ? r.denied : null;
+}
+
+/** Comme `guard`, et renvoie aussi l'identifiant du lecteur connecté (`null` en mode local). */
+export async function guardUser(
+  req: NextRequest,
+  { name, limit, windowMs, message }: GuardOptions,
+): Promise<{ denied: NextResponse } | { userId: string | null }> {
   let who: string;
+  let userId: string | null = null;
   if (isCloud) {
     const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-    if (!token) return NextResponse.json({ error: "Connexion requise" }, { status: 401 });
+    if (!token) return { denied: NextResponse.json({ error: "Connexion requise" }, { status: 401 }) };
     const { data, error } = await supabaseAs(token).auth.getUser(token);
     // Panne de Supabase Auth (réseau, 5xx) : ce n'est pas la faute de la session.
     if (error && (!error.status || error.status >= 500))
-      return NextResponse.json({ error: "Service d'authentification indisponible" }, { status: 503 });
-    if (error || !data.user) return NextResponse.json({ error: "Session invalide" }, { status: 401 });
-    who = `u:${data.user.id}`;
+      return { denied: NextResponse.json({ error: "Service d'authentification indisponible" }, { status: 503 }) };
+    if (error || !data.user) return { denied: NextResponse.json({ error: "Session invalide" }, { status: 401 }) };
+    userId = data.user.id;
+    who = `u:${userId}`;
   } else {
     who = `ip:${clientIp(req)}`;
   }
   const retryAfter = hit(`${name}:${who}`, limit, windowMs);
   if (retryAfter !== null) {
-    return NextResponse.json(
-      { error: message ?? "Trop de requêtes, réessaie dans un instant" },
-      { status: 429, headers: { "Retry-After": String(retryAfter) } },
-    );
+    return {
+      denied: NextResponse.json(
+        { error: message ?? "Trop de requêtes, réessaie dans un instant" },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } },
+      ),
+    };
   }
-  return null;
+  return { userId };
 }
