@@ -62,7 +62,7 @@ npm run dev        # http://localhost:3000 (mode local)
 6. (Optionnel) Variables `ANTHROPIC_API_KEY` et `SUPABASE_SERVICE_ROLE_KEY` (secrète, jamais en `NEXT_PUBLIC_`) pour l'ajout par photo,
    et migration `0017_premium.sql`. Le compteur est tenu en base : 3 photos offertes à vie, 100 par mois civil en Premium.
    S'y ajoutent 6 photos par minute et 30 par jour et par utilisateur (en mémoire, par instance Vercel). Fixe aussi une
-   limite de dépense dans la console Anthropic. `COUVERTURE_MODEL` choisit le modèle (Opus 5.5 par défaut ; voir
+   limite de dépense dans la console Anthropic. `COUVERTURE_MODEL` choisit le modèle (Haiku 5.5 par défaut, le moins cher ; voir
    `scripts/photoBench.ts`).
 
 7. *Authentication → Emails* : SMTP personnalisé (par exemple Resend) et modèles en français, à copier depuis `supabase/templates/` :

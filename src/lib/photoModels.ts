@@ -9,8 +9,9 @@ export const PHOTO_MODELS = {
 } as const;
 export type PhotoModel = keyof typeof PHOTO_MODELS;
 
-/** Le modèle utilisé en production. Reste Opus tant que le banc d'essai (20 photos) n'a pas montré mieux. */
-export const DEFAULT_PHOTO_MODEL: PhotoModel = "claude-opus-5-5";
+/** Le modèle utilisé en production : Haiku 5.5, le moins cher (choix du propriétaire, 30/12/2026).
+    Le banc d'essai (scripts/photoBench.ts) compare sa justesse à Sonnet et Opus ; COUVERTURE_MODEL permet de revenir à un autre. */
+export const DEFAULT_PHOTO_MODEL: PhotoModel = "claude-haiku-5-5";
 
 /** COUVERTURE_MODEL permet d'en essayer un autre sans redéployer le code (valeur inconnue : modèle par défaut). */
 export function photoModelFrom(value: string | undefined): PhotoModel {

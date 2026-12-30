@@ -72,10 +72,10 @@ test("paiement éteint par défaut : seul « true » l'allume", () => {
   assert.equal(paymentsEnabledFrom("true"), true);
 });
 
-test("modèles : Opus par défaut, réglages propres à chacun, coût d'après les tokens", () => {
-  assert.equal(photoModelFrom(undefined), "claude-opus-5-5");
-  assert.equal(photoModelFrom("gpt"), "claude-opus-5-5");
-  assert.equal(photoModelFrom("claude-haiku-5-5"), "claude-haiku-5-5");
+test("modèles : Haiku par défaut, réglages propres à chacun, coût d'après les tokens", () => {
+  assert.equal(photoModelFrom(undefined), "claude-haiku-5-5");
+  assert.equal(photoModelFrom("gpt"), "claude-haiku-5-5");
+  assert.equal(photoModelFrom("claude-opus-5-5"), "claude-opus-5-5");
   assert.deepEqual(photoRequestOptions("claude-haiku-5-5"), { thinking: { type: "disabled" } });
   assert.equal(photoRequestOptions("claude-sonnet-5-5").thinking?.type, "between_tools");
   assert.ok(!("thinking" in photoRequestOptions("claude-opus-5-5")));
