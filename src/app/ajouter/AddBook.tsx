@@ -19,7 +19,7 @@ import { StatusPicker } from "@/components/StatusPicker";
 
 type Mode = "scan" | "search" | "photo";
 
-export function AddBook() {
+export function AddBook({ photoReady }: { photoReady: boolean }) {
   const params = useSearchParams();
   const [mode, setMode] = useState<Mode>(params.get("mode") === "search" ? "search" : "scan");
   const [candidate, setCandidate] = useState<BookCandidate | null>(null);
@@ -52,18 +52,24 @@ export function AddBook() {
           ["scan", "Scanner", ScanBarcode],
           ["search", "Rechercher", Search],
           ["photo", "Photo", Camera],
-        ] as const).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            onClick={() => setMode(id)}
-            aria-pressed={mode === id}
-            className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
-              mode === id ? "bg-brass/15 text-brass-light ring-1 ring-brass/50" : "text-parchment-dim"
-            }`}
-          >
-            <Icon size={17} /> {label}
-          </button>
-        ))}
+        ] as const).map(([id, label, Icon]) => {
+          const soon = id === "photo" && !photoReady;
+          return (
+            <button
+              key={id}
+              onClick={() => setMode(id)}
+              disabled={soon}
+              aria-pressed={mode === id}
+              aria-label={soon ? "Photo : à venir" : undefined}
+              className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-[0.95rem] ${
+                mode === id ? "bg-brass/15 text-brass-light ring-1 ring-brass/50" : soon ? "text-parchment-mute" : "text-parchment-dim"
+              }`}
+            >
+              <Icon size={17} /> {label}
+              {soon && <span className="text-[0.7rem] italic">à venir</span>}
+            </button>
+          );
+        })}
       </div>
 
       {mode === "scan" && (
@@ -86,7 +92,7 @@ export function AddBook() {
       )}
 
       {mode === "search" && <SearchPanel key={seed} onPick={setCandidate} initial={seed} />}
-      {mode === "photo" && (
+      {mode === "photo" && photoReady && (
         <PhotoPanel
           onPick={setCandidate}
           onSearch={(q) => {
