@@ -36,6 +36,7 @@ test("fil : libellés des jours et verbes accordés", () => {
   assert.equal(dayLabel("2025-12-22", now), "lundi 22 décembre 2025");
   assert.equal(feedVerb("ajoute", 1), "a ajouté un livre");
   assert.equal(feedVerb("ajoute", 3), "a ajouté 3 livres");
+  assert.equal(feedVerb("premium", 1), "est maintenant Premium");
   assert.equal(feedVerb("wishlist", 2), "a ajouté 2 livres à sa wishlist");
   assert.equal(feedVerb("termine", 1), "a terminé");
 });

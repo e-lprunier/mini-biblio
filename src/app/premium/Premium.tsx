@@ -104,7 +104,7 @@ export function Premium() {
         ))}
       </ul>
       <p className="text-center text-sm text-parchment-mute">
-        Sans Premium, tout le reste reste gratuit : bibliothèque, scan, recherche, recommandations, amis. Et 3 photos offertes pour essayer.
+        Sans Premium, tout le reste reste gratuit : bibliothèque, scan, recherche, recommandations, amis.
       </p>
 
       {premium ? (

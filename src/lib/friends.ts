@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isCloud, supabase } from "./supabase";
 import { BOOK_COLUMNS, fromRow, type Row as BookRow } from "./repo";
 import type { Book } from "./types";
@@ -17,8 +17,8 @@ export type Relation = {
 
 export type FeedItem = {
   id: number;
-  kind: "commence" | "termine" | "wishlist" | "ajoute" | "relu";
-  /** Livre concerné, pour ouvrir sa fiche (null tant que la migration 0011 n'est pas passée). */
+  kind: "commence" | "termine" | "wishlist" | "ajoute" | "relu" | "premium";
+  /** Livre concerné, pour ouvrir sa fiche (null tant que la migration 0011 n'est pas passée, et pour « premium »). */
   bookId: string | null;
   title: string;
   author: string;
@@ -130,6 +130,22 @@ export async function searchProfiles(q: string) {
   type Row = { username: string; display_name: string; avatar_url: string | null };
   const rows = await call<Row[]>("search_profiles", { p_query: q });
   return (rows ?? []).map((r) => ({ username: r.username, displayName: r.display_name, avatarUrl: r.avatar_url }));
+}
+
+/** Ce lecteur est-il Premium ? (premium_badge, migration 0018 : mêmes règles de visibilité que son profil.) */
+export function usePremiumBadge(username: string | null): boolean {
+  const [badge, setBadge] = useState<{ username: string; premium: boolean } | null>(null);
+  useEffect(() => {
+    if (!isCloud || !username) return;
+    let cancelled = false;
+    call<boolean>("premium_badge", { p_username: username.toLowerCase() })
+      .then((premium) => !cancelled && setBadge({ username, premium: premium === true }))
+      .catch(() => {}); // migration pas encore passée ou panne : pas de badge, rien d'autre ne change
+    return () => {
+      cancelled = true;
+    };
+  }, [username]);
+  return !!username && badge?.username === username && badge.premium;
 }
 
 export async function usernameAvailable(u: string) {

@@ -34,8 +34,8 @@ export default function Conditions() {
 
       <h2>Ajout par photo et Premium</h2>
       <p>
-        L&apos;ajout d&apos;un livre par photo est limité : 3 photos offertes par compte, puis 100 par mois civil (heure de
-        Paris, remise à zéro le 1er) avec l&apos;offre Premium. Une photo dont la lecture échoue n&apos;est pas décomptée. Le scan
+        L&apos;ajout d&apos;un livre par photo est réservé aux membres Premium, dans la limite de 100 photos par mois civil
+        (heure de Paris, remise à zéro le 1er). Une photo dont la lecture échoue n&apos;est pas décomptée. Le scan
         du code-barres et la recherche restent gratuits et sans ce quota.
       </p>
       <p>

@@ -65,6 +65,9 @@ test("messages : compteur « 37/100 ce mois-ci », photos offertes, quota attein
   assert.match(quotaReachedMessage({ ...p, used: 100 }), /100 photos de janvier\. Elles reviennent le 1er février\. Le scan et la recherche restent disponibles/);
   assert.equal(monthName("2027-12", 1), "janvier");
   assert.match(quotaReachedMessage({ plan: "free", bucket: "gratuit", used: 3, quota: 3 }), /3 photos offertes.*Premium/);
+  // sans Premium (quota nul) : pas de compteur, un message « réservé aux membres Premium »
+  assert.equal(quotaLine({ plan: "free", bucket: "gratuit", used: 0, quota: 0 }), "");
+  assert.match(quotaReachedMessage({ plan: "free", bucket: "gratuit", used: 0, quota: 0 }), /réservé aux membres Premium \(100 photos par mois\)/);
 });
 
 test("paiement éteint par défaut : seul « true » l'allume", () => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { CalendarHeart, Camera, Check, Library, Copy, FileUp, Gem, Globe, HardDrive, Loader2, Lock, LogOut, Star, Users } from "lucide-react";
-import { useFriends } from "@/lib/friends";
+import { useFriends, usePremiumBadge } from "@/lib/friends";
 import { useLibrary } from "@/lib/library";
 import { findDuplicates } from "@/lib/normalize";
 import { isCloud, supabase } from "@/lib/supabase";
@@ -11,6 +11,7 @@ import { Stats } from "@/components/Stats";
 import { ReadingGoal } from "@/components/ReadingGoal";
 import { LoansList } from "@/components/LoansList";
 import { Avatar } from "@/components/Avatar";
+import { PremiumBadge } from "@/components/PremiumBadge";
 import { AVATAR_TYPES } from "@/lib/avatar";
 import type { Profile } from "@/lib/types";
 import { DeleteAccount } from "./DeleteAccount";
@@ -123,11 +124,15 @@ export default function ProfilePage() {
 }
 
 function ProfileHeader({ profile, email }: { profile: Profile; email: string }) {
+  const premium = usePremiumBadge(profile.username);
   return (
     <header className="flex items-center gap-4">
       <AvatarEditor profile={profile} />
       <div className="min-w-0">
-        <h1 className="gilt text-3xl leading-tight">{profile.displayName || profile.username}</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="gilt min-w-0 text-3xl leading-tight">{profile.displayName || profile.username}</h1>
+          {premium && <PremiumBadge />}
+        </div>
         <p className="text-parchment-mute">@{profile.username}</p>
         <p className="flex items-center gap-1.5 text-sm text-parchment-mute">
           {profile.isPublic ? <Globe size={14} /> : <Lock size={14} />}

@@ -235,7 +235,7 @@ function QuotaReached({ quota }: { quota: PhotoQuota }) {
   return (
     <div className="panel space-y-3 p-5 text-center" role="status">
       <Gem size={28} className="mx-auto text-brass" aria-hidden />
-      {quota.plan === "free" && <p className="gilt text-2xl">Passe Premium</p>}
+      {quota.plan === "free" && <p className="gilt text-2xl">{quota.quota === 0 ? "Réservé à Premium" : "Passe Premium"}</p>}
       <p className="text-parchment-dim">{quotaReachedMessage(quota)}</p>
       {quota.plan === "free" && (
         <Link href="/premium" className="btn-brass inline-flex items-center justify-center gap-2 px-5 py-2.5">
@@ -284,7 +284,7 @@ function PhotoPanel({ onPick, onSearch }: { onPick: (c: BookCandidate) => void; 
       <input ref={gallery} type="file" accept="image/*" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
     </>
   );
-  const counter = quota && (
+  const counter = quota && quotaLine(quota) && (
     <p className="text-center text-sm text-parchment-mute" aria-live="polite">
       {quotaLine(quota)}
       {quota.plan === "free" && photosLeft(quota) > 0 && (

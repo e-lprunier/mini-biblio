@@ -13,7 +13,7 @@ import type { BookCandidate } from "@/lib/types";
 /* POST /api/couverture  { image: "<JPEG en base64>" }
    Claude lit la photo (couverture, dos ou page de titre) ; on cherche ensuite le livre dans nos catalogues.
    La photo n'est ni enregistrée ni journalisée ici. Service payant :
-   - quota tenu en base : 3 photos offertes à vie, 100 par mois civil en Premium (réservé avant l'appel, atomiquement,
+   - quota tenu en base : réservé à Premium, 100 par mois civil (aucune sans Premium) (réservé avant l'appel, atomiquement,
      et rendu si la lecture échoue) ;
    - plus les limites anti-abus par minute et par jour, en mémoire. */
 
