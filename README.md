@@ -16,7 +16,7 @@ Ambiance **bibliothèque anglaise ancienne** : bois sombre, reliures cuir, dorur
 - **Ajout express**
   - 📷 scan du code-barres ISBN avec la caméra ;
   - 🔎 recherche avec suggestions (titre, auteur ou ISBN) ;
-  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clé `ANTHROPIC_API_KEY`) ;
+  - 🖼️ photo de la couverture, du dos ou de la page de titre, lue par Claude (optionnel, clé `ANTHROPIC_API_KEY` ; sans elle, l'onglet Photo affiche « à venir ») ;
   - ✍️ saisie manuelle en dernier recours.
 
   Titre, auteur, couverture, résumé, catégories et nombre de pages sont récupérés automatiquement (Google Books, Open Library en secours).
